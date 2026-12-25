@@ -1,0 +1,7 @@
+node_modules/
+.DS_Store
+sauvegarde/
+# Collection personnelle (prix d'achat) : jamais dans le dépôt public
+*.csv
+*.pkbk
+collection-lego-*.json

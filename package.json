@@ -1,0 +1,10 @@
+{
+  "name": "collection-lego",
+  "private": true,
+  "type": "module",
+  "description": "Suivi d'une collection de sets LEGO scellés, valorisée chaque jour.",
+  "scripts": {
+    "prix": "node scripts/update-prices.js",
+    "test": "node --test tests/*.test.js"
+  }
+}

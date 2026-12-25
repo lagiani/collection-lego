@@ -1,0 +1,59 @@
+name: Relevé quotidien des prix
+
+on:
+  schedule:
+    - cron: '43 5 * * *'    # tous les jours vers 6 h 43 (heure de Paris en hiver)
+  workflow_dispatch:         # bouton « Run workflow »
+
+permissions:
+  contents: write            # pour le commit de maintien en vie
+
+concurrency:
+  group: releve-prix
+  cancel-in-progress: false
+
+jobs:
+  prix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Relever les prix
+        run: node scripts/update-prices.js
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+
+      # Même si le relevé échoue, la collection est sauvegardée
+      - name: Sauvegarder la collection
+        id: backup
+        if: ${{ !cancelled() }}
+        run: node scripts/backup.js
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+
+      - name: Publier la sauvegarde chiffrée
+        if: ${{ !cancelled() && hashFiles('sauvegarde/*.pkbk') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sauvegarde-${{ github.run_number }}
+          path: sauvegarde/*.pkbk
+          retention-days: 90
+          compression-level: 0
+
+      # GitHub désactive les tâches planifiées d'un dépôt public après 60 jours sans activité
+      - name: Maintien en vie
+        if: ${{ !cancelled() }}
+        run: |
+          if [ $(( ($(date +%s) - $(git log -1 --format=%ct)) / 86400 )) -ge 45 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "Maintien en vie du relevé des prix"
+            git push
+          fi

@@ -1,0 +1,61 @@
+// Relevé quotidien des cotes Brickfact, lancé par GitHub Actions (.github/workflows/prix.yml).
+// Le journal d'un dépôt public est lisible par tous : n'y écrire que des nombres de sets, jamais un nom, un numéro ou un prix.
+import { mergePoints, shiftDate } from '../prix.js';
+import { connect, QuotaError } from './brickfact.js';
+import { supabase } from './supabase.js';
+
+const db = supabase();
+const items = await db.selectAll('items?select=id,user_id,set_number,details_at&sold_date=is.null&order=id');
+if (!items.length) {
+  console.log('Aucun set à relever : importe d\'abord la collection dans l\'application.');
+  process.exit(0);
+}
+const today = new Date().toISOString().slice(0, 10);
+// Historique récent, plus la dernière cote connue de chaque set (qui peut être plus ancienne si elle n'a pas bougé)
+const existing = new Map();
+for (const r of await db.selectAll(`price_history?select=item_id,date,value&source=eq.brickfact&date=gte.${shiftDate(today, -400)}&order=id`)) {
+  (existing.get(r.item_id) ?? existing.set(r.item_id, []).get(r.item_id)).push({ date: r.date, value: Number(r.value) });
+}
+
+const bySet = new Map();
+for (const i of items) (bySet.get(i.set_number) ?? bySet.set(i.set_number, []).get(i.set_number)).push(i);
+console.log(`${items.length} lignes, ${bySet.size} sets différents.`);
+
+const source = await connect();
+let rows = [], priced = 0, written = 0, empty = 0, failed = 0, detailed = 0;
+const reasons = new Map();
+async function flush() {
+  if (!rows.length) return;
+  await db.write('POST', 'price_history?on_conflict=item_id,date,source', rows, 'resolution=merge-duplicates');
+  written += rows.length;
+  rows = [];
+}
+const DETAILS_MAX_AGE = 30 * 864e5;
+let quota = false;
+for (const [number, lines] of bySet) {
+  try {
+    const points = await source.values(number);
+    if (points.length) priced++; else empty++;
+    for (const i of lines) for (const r of mergePoints(points, existing.get(i.id) ?? [])) rows.push({ item_id: i.id, user_id: i.user_id, ...r, source: 'brickfact' });
+    if (rows.length >= 500) await flush();
+    // Fiche du set (image, pièces, statut) : à l'ajout, puis une fois par mois
+    if (lines.some((i) => !i.details_at || Date.now() - Date.parse(i.details_at) > DETAILS_MAX_AGE)) {
+      const d = await source.details(number);
+      for (const i of lines) await db.write('PATCH', `items?id=eq.${i.id}`, { ...d, details_at: new Date().toISOString() });
+      detailed++;
+    }
+  } catch (e) {
+    if (e.supabase) throw e;
+    failed++;
+    reasons.set(e.message, (reasons.get(e.message) ?? 0) + 1);
+    if (e instanceof QuotaError) { quota = true; break; }
+  }
+}
+await flush();
+console.log(`${priced} sets cotés, ${empty} sans cote, ${failed} en erreur, ${written} changements de cote enregistrés, ${detailed} fiches complétées.`);
+for (const [why, n] of reasons) console.log(`  ${n} × ${why}`);
+// Échec visible (GitHub envoie un e-mail) si la source ne répond plus correctement
+if (quota || priced < bySet.size * 0.8) {
+  console.error('Relevé incomplet : moins de 80 % des sets cotés, ou limite de la source atteinte.');
+  process.exit(1);
+}
