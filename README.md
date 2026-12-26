@@ -6,6 +6,7 @@ Application web, installable sur téléphone, pour suivre la valeur d'une collec
 - **Accueil** : valeur totale, plus-value, courbe, hausses et baisses, répartition.
 - **Catalogue** : recherche, filtres, tri ; fiche avec historique de la cote.
 - **Souhaits** avec prix cible, **opportunités** (prix en boutique livré au moins 15 % sous sa médiane de 90 jours, sans dépasser le prix conseillé ni la cote), **variations** de plus de 15 % en 7 jours, **marché 30 jours**, fiches **à compléter**.
+- **Retraits proches** : sets annoncés retirés sous 3 mois et encore en vente, dans les thèmes surveillés, la collection et les souhaits.
 - **Ventes** totales ou partielles, valeurs manuelles, mode discret, consultation hors ligne.
 - **Données** : prix d'achat manquants à compléter dans Excel, inventaire PDF pour l'assurance, import et export CSV, sauvegarde JSON, restauration.
 

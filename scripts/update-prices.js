@@ -1,6 +1,6 @@
 // Relevé quotidien des cotes Brickfact, lancé par GitHub Actions (.github/workflows/prix.yml).
 // Le journal d'un dépôt public est lisible par tous : n'y écrire que des nombres de sets, jamais un nom, un numéro ou un prix.
-import { mergePoints, opportunity, shiftDate } from '../prix.js';
+import { mergePoints, opportunity, retiresSoon, shiftDate } from '../prix.js';
 import { connect, QuotaError } from './brickfact.js';
 import { supabase } from './supabase.js';
 
@@ -38,6 +38,10 @@ async function flush() {
   rows = [];
 }
 const DETAILS_MAX_AGE = 30 * 864e5;
+// Fiche à relire : absente, vieille d'un mois, ou date de retrait manquante pour un set bientôt retiré
+const outdated = (x) => !x.details_at || Date.now() - Date.parse(x.details_at) > DETAILS_MAX_AGE || (x.retire_on === null && x.retirement === 'Retrait proche');
+// Colonnes de retrait absentes tant que schema.sql n'a pas été relancé
+const fit = ({ retire_on, retire_estimate, ...d }, x) => ('retire_on' in x ? { ...d, retire_on, retire_estimate } : d);
 let quota = false;
 for (const [number, lines] of bySet) {
   try {
@@ -47,9 +51,9 @@ for (const [number, lines] of bySet) {
     for (const i of sealed) for (const r of mergePoints(points, existing.get(i.id) ?? [])) rows.push({ item_id: i.id, user_id: i.user_id, ...r, source: 'brickfact' });
     if (rows.length >= 500) await flush();
     // Fiche du set (image, pièces, statut) : à l'ajout, puis une fois par mois
-    if (lines.some((i) => !i.details_at || Date.now() - Date.parse(i.details_at) > DETAILS_MAX_AGE)) {
+    if (lines.some(outdated)) {
       const { name, ...d } = await source.details(number);
-      for (const i of lines) await db.write('PATCH', `items?id=eq.${i.id}`, { ...d, details_at: new Date().toISOString() });
+      for (const i of lines) await db.write('PATCH', `items?id=eq.${i.id}`, { ...fit(d, i), details_at: new Date().toISOString() });
       detailed++;
     }
   } catch (e) {
@@ -73,9 +77,9 @@ const attempt = async (fn) => {
 const quotaOnPrices = quota;
 for (const w of wishes) await attempt(async () => {
   const row = { value: (await source.values(w.set_number)).at(-1)?.value ?? null };
-  if (!w.details_at || Date.now() - Date.parse(w.details_at) > DETAILS_MAX_AGE) {
+  if (outdated(w)) {
     const { name, ...d } = await source.details(w.set_number);
-    Object.assign(row, d, { name: w.name ?? name, details_at: new Date().toISOString() });
+    Object.assign(row, fit(d, w), { name: w.name ?? name, details_at: new Date().toISOString() });
   }
   await db.write('PATCH', `wishlist?id=eq.${w.id}`, row);
   wished++;
@@ -93,7 +97,8 @@ console.log(`${wished} souhaits et ${shops} prix en boutique mis à jour, ${miss
 // Décotes des thèmes surveillés ; un set déjà possédé ou souhaité vient d'être vérifié plus haut
 if (await db.selectAll('deals?select=set_number&order=set_number').catch((e) => { if (e.status === 404) return null; throw e; })) {
   const seen_at = new Date().toISOString(), deals = new Map();
-  let checked = 0;
+  const dated = await db.selectAll('deals?select=retire_on&order=set_number').then(() => true, (e) => { if (e.status === 400) return false; throw e; });
+  let checked = 0, retiring = 0;
   missed = 0;
   for (const [theme, ids] of Object.entries(THEMES)) {
     let found = [];
@@ -104,8 +109,25 @@ if (await db.selectAll('deals?select=set_number&order=set_number').catch((e) => 
       if (opportunity(row, null)) deals.set(s.set_number, row);
     });
   }
+  const nDeals = deals.size;
+  // Retraits proches : la recherche ne donne pas la date, il faut lire chaque fiche
+  if (dated) {
+    for (const row of deals.values()) Object.assign(row, { retire_on: null, retire_estimate: null });
+    for (const [theme, ids] of Object.entries(THEMES)) {
+      let found = [];
+      await attempt(async () => { found = await source.retiring(ids); });
+      for (const s of found) if (!targets.has(s.set_number)) await attempt(async () => {
+        const d = await source.retirementOf(s.set_number), known = deals.get(s.set_number);
+        if (!retiresSoon(d, today)) return;
+        if (known) Object.assign(known, { retirement: d.retirement, retire_on: d.retire_on, retire_estimate: d.retire_estimate });
+        else if (d.shop_price) deals.set(s.set_number, { ...s, theme, ...d, shop_at: seen_at, seen_at });
+        else return;
+        retiring++;
+      });
+    }
+  }
   if (deals.size) await db.write('POST', 'deals?on_conflict=set_number', [...deals.values()], 'resolution=merge-duplicates');
-  console.log(`Thèmes surveillés : ${checked} sets remisés vérifiés, ${deals.size} décotes retenues, ${missed} en erreur.`);
+  console.log(`Thèmes surveillés : ${checked} sets remisés vérifiés, ${nDeals} décotes retenues, ${retiring} retraits proches, ${missed} en erreur.`);
 }
 // Échec visible (GitHub envoie un e-mail) si la source ne répond plus correctement
 if (quotaOnPrices || priced < toPrice * 0.8) {

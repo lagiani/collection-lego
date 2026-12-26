@@ -72,6 +72,18 @@ export function opportunity(x, value, now = Date.now()) {
   return drop >= OPP.min ? { drop, price, usual } : null;
 }
 
+// Retrait de la vente prévu dans les 3 mois, et set encore trouvable en boutique. Une date dépassée compte
+// tant que la source ne dit pas le set retiré : c'est le plus souvent une estimation.
+export const RETIRE_MONTHS = 3;
+export const lastDay = (year, month) => new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+export function retiresSoon(x, today) {
+  if (!x.retire_on || x.retirement === 'Retiré de la vente') return false;
+  const [y, m] = today.split('-').map(Number);
+  // Même jour, 3 mois plus tard ; ramené au dernier jour si le mois est plus court
+  const end = lastDay(y, m + RETIRE_MONTHS), limit = `${end.slice(0, 8)}${today.slice(8) < end.slice(8) ? today.slice(8) : end.slice(8)}`;
+  return x.retire_on <= limit;
+}
+
 // Un set ouvert n'est pas valorisé par Brickfact, qui ne cote que le scellé
 export const applies = (i, h) => h.source === 'manuel' || !i.opened;
 export const costOf = (i) => (i.purchase_price == null ? null : round2(i.purchase_price * i.quantity + Number(i.purchase_fees ?? 0)));

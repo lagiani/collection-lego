@@ -96,6 +96,14 @@ create table if not exists public.deals (
   seen_at timestamptz not null
 );
 
+-- Retrait de la vente annoncé : dernier jour du mois donné par Brickfact, souvent une estimation
+alter table public.items add column if not exists retire_on date;
+alter table public.items add column if not exists retire_estimate boolean;
+alter table public.wishlist add column if not exists retire_on date;
+alter table public.wishlist add column if not exists retire_estimate boolean;
+alter table public.deals add column if not exists retire_on date;
+alter table public.deals add column if not exists retire_estimate boolean;
+
 -- 2. Valeur actuelle : ligne la plus récente ; le même jour, la valeur manuelle l'emporte
 create or replace view public.item_values with (security_invoker = true) as
   select distinct on (ph.item_id) ph.item_id, ph.value, ph.date, ph.source

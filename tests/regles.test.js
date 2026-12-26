@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergePoints, valueAt, movesAt, costOf, proceedsOf, opportunity, median, isAlert, discount } from '../prix.js';
+import { mergePoints, valueAt, movesAt, costOf, proceedsOf, opportunity, median, isAlert, discount, retiresSoon, lastDay } from '../prix.js';
 import { parseCSV, readRow, sameKey, toCSV, toDate, decodeText, missingCSV, readPurchases } from '../csv.js';
 import { encrypt, decrypt } from '../scripts/backup.js';
 import { availability } from '../scripts/brickfact.js';
@@ -142,4 +142,17 @@ test('fichier enregistré par Excel : dates françaises et accents Windows', () 
   assert.equal(toDate('32/01/2026'), undefined);
   assert.equal(decodeText(new Uint8Array([0xc9, 0x74, 0xe9])), 'Été');
   assert.equal(decodeText(new TextEncoder().encode('Été')), 'Été');
+});
+
+test('retrait sous 3 mois', () => {
+  const soon = (retire_on, today = '2026-12-26', retirement = 'Retrait proche') => retiresSoon({ retire_on, retirement }, today);
+  assert.equal(lastDay(2026, 12), '2026-12-31');
+  assert.equal(lastDay(2028, 2), '2028-02-29');
+  assert.equal(soon('2026-12-31'), true);
+  assert.equal(soon('2027-02-28'), true);
+  assert.equal(soon('2027-03-31'), false);
+  assert.equal(soon('2027-02-28', '2026-11-30'), true, 'mois plus court');
+  assert.equal(soon('2026-11-30'), true, 'date dépassée mais set encore en vente');
+  assert.equal(soon('2026-12-31', '2026-12-26', 'Retiré de la vente'), false);
+  assert.equal(soon(null), false);
 });

@@ -2,7 +2,7 @@
 // C'est l'interface que Brickfact ouvre aux programmes, sans compte ni clé. Ne jamais lire les pages du site à la place.
 // Une requête à la fois, avec une pause ; en cas de 429, on attend la durée demandée par le serveur.
 
-import { discount, median, OPP } from '../prix.js';
+import { discount, lastDay, median, OPP } from '../prix.js';
 
 const URL = process.env.BRICKFACT_MCP_URL || 'https://mcp.brickfact.com/mcp';
 const PAUSE = Number(process.env.BRICKFACT_PAUSE_MS ?? 500);
@@ -12,6 +12,14 @@ export class QuotaError extends Error {}
 
 const image = (url) => (/^https:\/\/image-cdn\.brickfact\.com\//.test(url ?? '') ? url : null);
 const compare = (url) => (/^https:\/\/brickfact\.com\//.test(url ?? '') ? url : null);
+
+// Mois inconnu : fin d'année
+const retireOn = (d) => (d.retirement_year >= 2000 && d.retirement_year < 2100 ? lastDay(d.retirement_year, d.retirement_month >= 1 && d.retirement_month <= 12 ? d.retirement_month : 12) : null);
+const setRow = (s) => ({
+  set_number: String(s.set_id), name: String(s.name).slice(0, 200), pieces: s.pieces ?? null, release_year: s.release_year ?? null,
+  retirement: availability(s.retirement_status), rrp: s.rrp > 0 ? s.rrp : null, image_url: image(s.image_url),
+});
+const valid = (s) => /^\d{3,9}$/.test(s.set_id) && s.name;
 
 // Disponibilité : libellés de Brickfact (« Déjà EOL », « En bref », « Au loin »…) ramenés à trois cas
 export function availability(status) {
@@ -69,6 +77,14 @@ export async function connect() {
     return data;
   }
 
+  async function search(args) {
+    await sleep(PAUSE);
+    const r = await send('tools/call', { name: 'search_sets', arguments: { market: 'FR', language: 'fr', price_basis: 'delivered', limit: 20, ...args } });
+    const d = r?.structuredContent;
+    if (r?.isError || !Array.isArray(d?.sets) || d.currency !== 'EUR') throw new Error('Brickfact : recherche par thème impossible');
+    return d;
+  }
+
   await send('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'collection-lego', version: '1.0' } });
   await send('notifications/initialized', {}, true);
 
@@ -86,6 +102,8 @@ export async function connect() {
         pieces: d.pieces ?? null,
         release_year: d.release_year ?? null,
         retirement: availability(d.retirement_status),
+        retire_on: retireOn(d),
+        retire_estimate: d.retirement_date_is_estimate ?? null,
         rrp: d.currency === 'EUR' && d.rrp > 0 ? d.rrp : null,
         image_url: image(d.image_url),
       };
@@ -107,13 +125,7 @@ export async function connect() {
     // Sets d'un groupe de thèmes vendus au moins 15 % sous leur prix conseillé. On ne lit que les pages les plus remisées,
     // jamais le catalogue entier : le tri par remise les met à une extrémité (la fin, à ce jour), après les sets sans prix conseillé.
     async discounted(themeIds) {
-      const page = async (n) => {
-        await sleep(PAUSE);
-        const r = await send('tools/call', { name: 'search_sets', arguments: { market: 'FR', language: 'fr', theme_ids: themeIds, sort: 'discount', price_basis: 'delivered', limit: 20, page: n } });
-        const d = r?.structuredContent;
-        if (r?.isError || !Array.isArray(d?.sets) || d.currency !== 'EUR') throw new Error('Brickfact : recherche par thème impossible');
-        return d;
-      };
+      const page = (n) => search({ theme_ids: themeIds, sort: 'discount', page: n });
       const best = (d) => Math.max(...d.sets.map((s) => discount(s) ?? -Infinity));
       const first = await page(1), last = Math.max(1, Math.ceil(first.total / 20)), found = new Map();
       const keep = (d) => { for (const s of d.sets) if (discount(s) >= OPP.min) found.set(s.set_id, s); };
@@ -124,10 +136,26 @@ export async function connect() {
         keep(d);
         if (Number.isFinite(best(d)) && best(d) < OPP.min) break;
       }
-      return [...found.values()].filter((s) => /^\d{3,9}$/.test(s.set_id) && s.name).map((s) => ({
-        set_number: String(s.set_id), name: String(s.name).slice(0, 200), pieces: s.pieces ?? null, release_year: s.release_year ?? null,
-        retirement: availability(s.retirement_status), rrp: s.rrp, image_url: image(s.image_url),
-      }));
+      return [...found.values()].filter(valid).map(setRow);
+    },
+    // Sets d'un groupe de thèmes annoncés « bientôt retirés » et encore en vente
+    async retiring(themeIds) {
+      const found = new Map();
+      for (let n = 1; n <= 6; n++) {
+        const d = await search({ theme_ids: themeIds, retirement: 'retiring_soon', sort: 'price_asc', page: n });
+        for (const s of d.sets) found.set(s.set_id, s);
+        if (n * 20 >= d.total) break;
+      }
+      return [...found.values()].filter(valid).map(setRow);
+    },
+    // Date de retrait et meilleure offre livrée, en une seule requête
+    async retirementOf(setNumber) {
+      const d = await tool('get_set_details', setNumber, { price_basis: 'delivered' });
+      const best = (d.offers ?? []).filter((o) => o.total > 0 && o.currency === 'EUR').sort((a, b) => a.total - b.total)[0];
+      return {
+        retirement: availability(d.retirement_status), retire_on: retireOn(d), retire_estimate: d.retirement_date_is_estimate ?? null,
+        shop_price: best?.total ?? null, shop_usual: null, shop_name: best?.retailer ? String(best.retailer).slice(0, 80) : null, shop_url: compare(d.comparison_url),
+      };
     },
   };
 }

@@ -1,10 +1,10 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { lineChart, donutChart } from './chart.js';
-import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies, ALERT, isAlert, OPP, opportunity, shopOf } from './prix.js';
+import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies, ALERT, isAlert, OPP, opportunity, shopOf, retiresSoon, RETIRE_MONTHS } from './prix.js';
 import { CSV_COLUMNS, parseCSV, decodeText, readRow, sameKey, toCSV, templateCSV, missingCSV, readPurchases, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 15;
+const APP_VERSION = 16;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -462,6 +462,16 @@ async function viewWishes() {
   };
 }
 
+const retireLabel = (x) => `fin ${x.retire_on.slice(5, 7)}/${x.retire_on.slice(0, 4)}${x.retire_estimate === false ? '' : ' (estimation)'}`;
+// Bientôt retirés et encore en vente : le moins cher par rapport au prix conseillé d'abord
+function findRetiring(items, wishes, deals) {
+  const rows = new Map();
+  const add = (x, theme) => { if (retiresSoon(x, localDate()) && shopOf(x) != null && !rows.has(x.set_number)) rows.set(x.set_number, { x, theme, units: items.filter((i) => i.set_number === x.set_number).reduce((s, i) => s + i.quantity, 0), ratio: x.rrp > 0 ? shopOf(x) / x.rrp : null }); };
+  for (const i of items) add(i, i.theme || 'Sans thème');
+  for (const w of wishes) add(w, 'Mes souhaits');
+  for (const d of deals) add(d, d.theme);
+  return [...rows.values()].sort((a, b) => (a.ratio ?? Infinity) - (b.ratio ?? Infinity) || a.x.name.localeCompare(b.x.name, 'fr'));
+}
 function findOpportunities(items, wishes, deals) {
   const byDrop = (a, b) => b.o.drop - a.o.drop, owned = new Map();
   for (const i of items) { const r = owned.get(i.set_number); if (r) r.units += i.quantity; else owned.set(i.set_number, { x: i, units: i.quantity, o: opportunity(i, i.opened ? null : i.current?.value) }); }
@@ -472,33 +482,60 @@ function findOpportunities(items, wishes, deals) {
   return { wished, owned: [...owned.values()].filter((r) => r.o && !seen.has(r.x.set_number)).sort(byDrop),
     themes: deals.filter((d) => !elsewhere.has(d.set_number)).map((d) => ({ x: d, units: 0, o: opportunity(d, null) })).filter((r) => r.o).sort(byDrop) };
 }
-let dealTheme = 'Tous';
+const oppPick = { open: null, themes: 'Tous', retraits: 'Tous' };
 async function viewOpportunities() {
   const [all, wishes, deals] = await Promise.all([loadItems(), loadWishes(), loadDeals()]);
   const items = all.filter((i) => !isSold(i)), { wished, owned, themes } = findOpportunities(items, wishes ?? [], deals ?? []);
-  const names = ['Tous', ...new Set(themes.map((r) => r.x.theme))];
-  if (!names.includes(dealTheme)) dealTheme = 'Tous';
-  const card = ({ x, units, o }) => `<li class="ttile"><div class="timg">${thumb(x)}<span class="badge opp${o.drop >= OPP.strong ? ' strong' : ''}">−${Math.round(o.drop * 100)} %</span></div>
+  const retiring = findRetiring(items, wishes ?? [], deals ?? []);
+  const inWishes = new Set((wishes ?? []).map((w) => w.set_number));
+  const wishBtn = (x) => (!x.seen_at ? '' : inWishes.has(x.set_number) ? '♥ Ajouté' : `<button class="link" type="button" data-wish="${esc(x.set_number)}">♡ Souhait</button>`);
+  const shell = (x, units, badge, price) => `<li class="ttile"><div class="timg">${thumb(x)}${badge}</div>
     <div class="tname">${esc(wishName(x))}</div><div class="tsub">${esc([x.set_number, x.retirement, units && `tu en as ${units}`].filter(Boolean).join(' · '))}</div>
-    <div class="tprice"><strong>${eur(o.price)}</strong> <s>${eur(o.usual)}</s></div><div class="tsub">${esc(x.shop_name ?? '')}${x.rrp ? ` · conseillé ${eur(x.rrp)}` : ''}</div><div class="small wactions">${shopLink(x)}${x.seen_at ? `<button class="link" type="button" data-wish="${esc(x.set_number)}">♡ Souhait</button>` : ''}</div></li>`;
-  const block = (title, rows, empty) => `<h2>${title} <span class="muted small">${rows.length}</span></h2>${rows.length ? `<ul class="tgrid">${rows.map(card).join('')}</ul>` : `<p class="muted">${empty}</p>`}`;
+    ${price}<div class="small wactions">${shopLink(x)}${wishBtn(x)}</div></li>`;
+  const card = ({ x, units, o }) => shell(x, units, `<span class="badge opp${o.drop >= OPP.strong ? ' strong' : ''}">−${Math.round(o.drop * 100)} %</span>`,
+    `<div class="tprice"><strong>${eur(o.price)}</strong> <s>${eur(o.usual)}</s></div><div class="tsub">${esc(x.shop_name ?? '')}${x.rrp ? ` · conseillé ${eur(x.rrp)}` : ''}</div>`);
+  const retireCard = ({ x, units, ratio }) => { const gap = ratio == null ? null : Math.round((ratio - 1) * 100); return shell(x, units, `<span class="badge opp">${esc(retireLabel(x).replace(' (estimation)', ''))}</span>`,
+    `<div class="tprice"><strong>${eur(shopOf(x))}</strong></div><div class="tsub">${esc(x.shop_name ?? '')}${ratio == null ? '' : ` · conseillé ${eur(x.rrp)}${gap ? ` <span class="${gap < 0 ? 'up' : 'down'}">(${pct(gap)})</span>` : ''}`}</div>`); };
+  const grid = (cards) => `<ul class="tgrid">${cards.join('')}</ul>`;
+  // Filtre par thème d'une rubrique ; un thème disparu ramène à « Tous »
+  const byTheme = (key, rows, themeOf, draw) => {
+    const names = ['Tous', ...new Set(rows.map(themeOf))];
+    if (!names.includes(oppPick[key])) oppPick[key] = 'Tous';
+    return `${seg('oppfilter', names, oppPick[key])}${draw(rows.filter((r) => oppPick[key] === 'Tous' || themeOf(r) === oppPick[key]))}`;
+  };
   return () => {
     if (!wishes) { app.innerHTML = `<h2>Opportunités d'achat</h2>${NEED_SCHEMA}`; return; }
     const none = [...items, ...wishes].some((x) => shopOf(x) != null) ? null : 'Prix en boutique pas encore relevés : ils arrivent au prochain relevé.';
+    const best = (rows) => (rows.length ? `jusqu'à −${Math.round(rows[0].o.drop * 100)} %` : 'aucune décote');
+    const under = retiring.filter((r) => r.ratio != null && r.ratio <= 1).length, noDates = !deals || (deals.length > 0 && !('retire_on' in deals[0]));
+    const text = (t) => `<p class="muted">${t}</p>`;
+    const sections = {
+      souhaits: ['Mes souhaits', wished.length, best(wished), () => (wished.length ? grid(wished.map(card)) : text(none ?? (wishes.length ? 'Aucun souhait en décote aujourd\'hui.' : 'Ta liste de souhaits est vide : ajoute-y les sets à surveiller.')))],
+      possede: ['Ma collection', owned.length, best(owned), () => (owned.length ? grid(owned.map(card)) : text(none ?? 'Aucun de tes sets en décote aujourd\'hui.'))],
+      themes: ['Thèmes surveillés', themes.length, best(themes), () => (!deals ? NEED_SCHEMA : themes.length ? byTheme('themes', themes, (r) => r.x.theme, (rows) => grid(rows.map(card))) : text('Aucune décote relevée. Le relevé du matin surveille Star Wars, Harry Potter, Batman et Marvel, et Pokémon.'))],
+      retraits: [`Retirés sous ${RETIRE_MONTHS} mois`, noDates ? '—' : retiring.length, noDates ? 'base à mettre à jour' : `${under} au prix conseillé ou moins`, () => (noDates ? NEED_SCHEMA : !retiring.length ? text('Aucun retrait proche relevé. La liste arrive avec le relevé du matin.')
+        : `<p class="muted small">Sets de tes quatre thèmes, de ta collection et de tes souhaits, encore en vente. Dates de Brickfact, le plus souvent estimées. Un retrait ne garantit pas une hausse de la cote, surtout pour un set acheté au-dessus du prix conseillé.</p>${byTheme('retraits', retiring, (r) => r.theme, (rows) => {
+          const ok = rows.filter((r) => r.ratio == null || r.ratio <= 1), high = rows.filter((r) => r.ratio > 1);
+          return `${ok.length ? grid(ok.map(retireCard)) : text('Aucun au prix conseillé ou moins.')}${high.length ? `<details class="datasec"><summary>Au-dessus du prix conseillé (${high.length})</summary>${grid(high.map(retireCard))}</details>` : ''}`;
+        })}`)],
+    };
     app.innerHTML = `<h2>Opportunités d'achat</h2>
-      <p class="muted small">Prix livré du jour, au moins ${OPP.min * 100} % sous sa médiane des 90 derniers jours (barrée), sans dépasser le prix conseillé ni la cote. Ce sont des signaux à vérifier : le stock n'est pas contrôlé, et seules les boutiques suivies par Brickfact comptent. Attention : la médiane ne tient pas compte d'Amazon, donc un prix Amazon peut être bas en permanence.</p>
-      ${block('Mes souhaits', wished, none ?? (wishes.length ? 'Aucun souhait en décote aujourd\'hui.' : 'Ta liste de souhaits est vide : ajoute-y les sets à surveiller.'))}
-      ${block('Déjà dans ma collection', owned, none ?? 'Aucun de tes sets en décote aujourd\'hui.')}
-      <h2>Thèmes surveillés <span class="muted small">${themes.length}</span></h2>${!deals ? NEED_SCHEMA : themes.length ? `${seg('dealthemes', names, dealTheme)}<ul class="tgrid" id="deals"></ul>` : '<p class="muted">Aucune décote relevée. Le relevé du matin surveille Star Wars, Harry Potter, Batman et Marvel, et Pokémon.</p>'}`;
-    if (!$('deals')) return;
-    const draw = () => { $('deals').innerHTML = themes.filter((r) => dealTheme === 'Tous' || r.x.theme === dealTheme).map(card).join(''); };
+      <div class="tiles opptiles">${Object.entries(sections).map(([k, [label, n, sub]]) => `<button class="tile" type="button" data-opp="${k}"><div class="label">${label}</div><div class="val">${n}</div><div class="sub">${sub}</div></button>`).join('')}</div>
+      <div id="oppbody"></div>
+      <details class="howto small muted"><summary>ⓘ Comment sont choisies les décotes ?</summary><p>Prix livré du jour, au moins ${OPP.min * 100} % sous sa médiane des 90 derniers jours (barrée), sans dépasser le prix conseillé ni la cote. Ce sont des signaux à vérifier : le stock n'est pas contrôlé, et seules les boutiques suivies par Brickfact comptent. Attention : la médiane ne tient pas compte d'Amazon, donc un prix Amazon peut être bas en permanence.</p></details>`;
+    const draw = () => {
+      app.querySelectorAll('[data-opp]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.opp === oppPick.open));
+      $('oppbody').innerHTML = oppPick.open ? `<h2>${sections[oppPick.open][0]}</h2>${sections[oppPick.open][3]()}` : '<p class="muted small">Touche une tuile pour voir ses sets.</p>';
+    };
     draw();
-    onSeg('dealthemes', (v) => { dealTheme = v; draw(); });
-    $('deals').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-wish]'), d = b && themes.find((r) => r.x.set_number === b.dataset.wish)?.x;
+    app.querySelector('.opptiles').addEventListener('click', (e) => { const b = e.target.closest('[data-opp]'); if (b) { oppPick.open = oppPick.open === b.dataset.opp ? null : b.dataset.opp; draw(); } });
+    $('oppbody').addEventListener('click', (e) => {
+      const f = e.target.closest('#oppfilter button');
+      if (f) { oppPick[oppPick.open] = f.textContent; draw(); return; }
+      const b = e.target.closest('[data-wish]'), d = b && deals.find((x) => x.set_number === b.dataset.wish);
       if (!d) return;
       const { theme, seen_at, ...row } = d;
-      busy(b, async () => { check(await sb.from('wishlist').insert(row)); invalidate(); toast('Ajouté à tes souhaits.'); b.replaceWith('♥ Ajouté'); });
+      busy(b, async () => { check(await sb.from('wishlist').insert(row)); inWishes.add(d.set_number); invalidate(); toast('Ajouté à tes souhaits.'); b.replaceWith('♥ Ajouté'); });
     });
   };
 }
@@ -580,7 +617,7 @@ async function viewItem(id) {
   if (!i) throw new Error('set introuvable');
   const g = gainOf(i), cost = costOf(i);
   return () => {
-    const facts = [['Thème', i.theme], ['Pièces', i.pieces?.toLocaleString('fr-FR')], ['Sortie', i.release_year], ['Disponibilité', i.retirement], ['Prix conseillé', i.rrp == null ? null : eur(i.rrp)],
+    const facts = [['Thème', i.theme], ['Pièces', i.pieces?.toLocaleString('fr-FR')], ['Sortie', i.release_year], ['Disponibilité', i.retirement], ['Retrait prévu', i.retire_on && i.retirement !== 'Retiré de la vente' ? retireLabel(i) : null], ['Prix conseillé', i.rrp == null ? null : eur(i.rrp)],
       ['Prix en boutique', shopOf(i) == null ? null : `${eur(shopOf(i))} livré${i.shop_name ? `, ${i.shop_name}` : ''}`],
       ['Acheté le', i.purchase_date && frDate(i.purchase_date)], ['Frais d\'achat', Number(i.purchase_fees) ? eur(i.purchase_fees) : null], ['Vendu le', i.sold_date && frDate(i.sold_date)], ['Notes', i.notes]].filter(([, v]) => v != null && v !== '');
     app.innerHTML = `
@@ -678,7 +715,7 @@ async function viewForm(id) {
           // Autre numéro : la fiche et les cotes de l'ancien set ne valent plus rien
           const other = row.set_number !== i.set_number;
           if (other && !confirm('Le numéro change : l\'historique des cotes de l\'ancien set sera effacé. Continuer ?')) return;
-          if (other) { check(await sb.from('price_history').delete().eq('item_id', i.id)); Object.assign(row, { pieces: null, release_year: null, retirement: null, rrp: null, image_url: null, details_at: null }, 'shop_at' in i ? { shop_price: null, shop_usual: null, shop_name: null, shop_url: null, shop_at: null } : {}); }
+          if (other) { check(await sb.from('price_history').delete().eq('item_id', i.id)); Object.assign(row, { pieces: null, release_year: null, retirement: null, rrp: null, image_url: null, details_at: null }, 'shop_at' in i ? { shop_price: null, shop_usual: null, shop_name: null, shop_url: null, shop_at: null } : {}, 'retire_on' in i ? { retire_on: null, retire_estimate: null } : {}); }
           check(await sb.from('items').update(row).eq('id', i.id));
         } else {
           target = crypto.randomUUID();
