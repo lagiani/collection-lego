@@ -1,6 +1,6 @@
 # Ma collection LEGO
 
-Application web, installable sur téléphone, pour suivre la valeur d'une collection de sets LEGO **neufs et scellés**. Bâtie sur le modèle de [collection-pokemon](https://github.com/lagiani/collection-pokemon) : GitHub Pages, Supabase, relevé quotidien par GitHub Actions.
+Application web, installable sur téléphone, pour suivre la valeur d'une collection de sets LEGO neufs et scellés, avec quelques sets ouverts. Bâtie sur le modèle de [collection-pokemon](https://github.com/lagiani/collection-pokemon) : GitHub Pages, Supabase, relevé quotidien par GitHub Actions.
 
 - **Accueil** : valeur totale, plus-value, courbe, hausses et baisses, répartition.
 - **Catalogue** : recherche, filtres, tri ; fiche avec historique de la cote.
@@ -35,12 +35,16 @@ La collection et les prix d'achat sont **uniquement dans Supabase**. Ne mets jam
 - Source : serveur MCP public de Brickfact (`mcp.brickfact.com`), outil `get_price_history` : estimation en euros pour des sets scellés. Ce n'est ni une offre, ni un prix de vente garanti.
 - Ne pas lire les pages du site Brickfact à la place. Le service est limité en débit et sa gratuité n'est pas garantie.
 - Une ligne n'est enregistrée que si la cote change. Chaque relevé relit 30 jours, donc rattrape une panne plus courte.
+- **Set ouvert** (case dans « Modifier », ou état `Ouvert` dans le CSV) : la cote Brickfact est ignorée, seule la valeur saisie à la main compte.
 - Une valeur manuelle l'emporte sur la cote du même jour ; la prochaine cote qui change reprend la main.
 - Le relevé échoue, et GitHub prévient, si moins de 80 % des sets sont cotés.
 - Changer de source : remplacer `scripts/brickfact.js`.
 
 ## Format du CSV
 `numero;nom;theme;quantite;etat;paye_unite_eur;date_achat;valeur_unite_eur;valeur_source;valeur_date`, et en option `frais_achat;date_vente;prix_vente_unite;frais_vente;notes`. Prix payé à 0 = cadeau, vide = inconnu.
+
+## Mise à jour de la base
+`supabase/schema.sql` peut être relancé en entier sans perdre de données : le faire quand une mise à jour le demande.
 
 ## Développement
 `npm test` lance les tests, sans dépendance à installer. À chaque mise à jour, augmenter `APP_VERSION` (`app.js`) et `CACHE` (`sw.js`). `vendor/supabase.js` est la bibliothèque @supabase/supabase-js 2.121.0 (licence MIT).

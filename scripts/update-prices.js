@@ -5,7 +5,7 @@ import { connect, QuotaError } from './brickfact.js';
 import { supabase } from './supabase.js';
 
 const db = supabase();
-const items = await db.selectAll('items?select=id,user_id,set_number,details_at&sold_date=is.null&order=id');
+const items = await db.selectAll('items?select=*&sold_date=is.null&order=id');
 if (!items.length) {
   console.log('Aucun set à relever : importe d\'abord la collection dans l\'application.');
   process.exit(0);
@@ -22,6 +22,8 @@ for (const i of items) (bySet.get(i.set_number) ?? bySet.set(i.set_number, []).g
 console.log(`${items.length} lignes, ${bySet.size} sets différents.`);
 
 const source = await connect();
+// Les sets ouverts gardent leur valeur manuelle : pour eux, seule la fiche est complétée
+const toPrice = [...bySet.values()].filter((lines) => lines.some((i) => !i.opened)).length;
 let rows = [], priced = 0, written = 0, empty = 0, failed = 0, detailed = 0;
 const reasons = new Map();
 async function flush() {
@@ -34,9 +36,10 @@ const DETAILS_MAX_AGE = 30 * 864e5;
 let quota = false;
 for (const [number, lines] of bySet) {
   try {
-    const points = await source.values(number);
-    if (points.length) priced++; else empty++;
-    for (const i of lines) for (const r of mergePoints(points, existing.get(i.id) ?? [])) rows.push({ item_id: i.id, user_id: i.user_id, ...r, source: 'brickfact' });
+    const sealed = lines.filter((i) => !i.opened);
+    const points = sealed.length ? await source.values(number) : [];
+    if (sealed.length) { if (points.length) priced++; else empty++; }
+    for (const i of sealed) for (const r of mergePoints(points, existing.get(i.id) ?? [])) rows.push({ item_id: i.id, user_id: i.user_id, ...r, source: 'brickfact' });
     if (rows.length >= 500) await flush();
     // Fiche du set (image, pièces, statut) : à l'ajout, puis une fois par mois
     if (lines.some((i) => !i.details_at || Date.now() - Date.parse(i.details_at) > DETAILS_MAX_AGE)) {
@@ -55,7 +58,7 @@ await flush();
 console.log(`${priced} sets cotés, ${empty} sans cote, ${failed} en erreur, ${written} changements de cote enregistrés, ${detailed} fiches complétées.`);
 for (const [why, n] of reasons) console.log(`  ${n} × ${why}`);
 // Échec visible (GitHub envoie un e-mail) si la source ne répond plus correctement
-if (quota || priced < bySet.size * 0.8) {
+if (quota || priced < toPrice * 0.8) {
   console.error('Relevé incomplet : moins de 80 % des sets cotés, ou limite de la source atteinte.');
   process.exit(1);
 }

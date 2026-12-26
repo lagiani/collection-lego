@@ -38,13 +38,14 @@ export function readRow(r) {
   const number = String(r.numero ?? '').replace(/-1$/, '');
   if (!/^\d{3,9}$/.test(number)) fail('numéro de set illisible');
   if (!r.nom) fail('nom manquant');
-  if (r.etat && !/^(scell[ée]|neuf|new|sealed)/i.test(r.etat)) fail(`état « ${r.etat} » : l'application ne suit que des sets scellés`);
+  const opened = /^(ouvert|occasion|used|opened)/i.test(r.etat ?? '');
+  if (r.etat && !opened && !/^(scell[ée]|neuf|new|sealed)/i.test(r.etat)) fail(`état « ${r.etat} » inconnu : écris Scellé ou Ouvert`);
   const quantity = r.quantite ? num(r.quantite) : 1;
   if (!Number.isInteger(quantity) || quantity < 1) fail('quantité illisible');
   const value = amount('valeur_unite_eur');
   return {
     item: {
-      set_number: number, name: r.nom, theme: r.theme || null, quantity,
+      set_number: number, name: r.nom, theme: r.theme || null, quantity, ...(opened ? { opened } : {}),
       purchase_price: amount('paye_unite_eur'), purchase_fees: amount('frais_achat'), purchase_date: date('date_achat'),
       sold_date: date('date_vente'), sold_price: amount('prix_vente_unite'), sold_fees: amount('frais_vente'), notes: r.notes || null,
     },
@@ -62,5 +63,5 @@ const cell = (v) => {
   return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 export const toCSV = (items) => '\uFEFF' + [CSV_COLUMNS, ...items.map((i) => [
-  i.set_number, i.name, i.theme, i.quantity, 'Scellé', i.purchase_price, i.purchase_date, i.current?.value, i.current ? (i.current.source === 'brickfact' ? 'Brickfact' : 'Manuel') : '', i.current?.date,
+  i.set_number, i.name, i.theme, i.quantity, i.opened ? 'Ouvert' : 'Scellé', i.purchase_price, i.purchase_date, i.current?.value, i.current ? (i.current.source === 'brickfact' ? 'Brickfact' : 'Manuel') : '', i.current?.date,
   i.purchase_fees, i.sold_date, i.sold_price, i.sold_fees, i.notes])].map((r) => r.map(cell).join(';')).join('\r\n') + '\r\n';

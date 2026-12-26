@@ -2,7 +2,7 @@
 -- À exécuter dans un projet Supabase SÉPARÉ de celui de la collection Pokémon : les tables portent les mêmes noms.
 -- Supabase > SQL Editor > New query : coller tout, puis Run.
 
--- 1. Tables. Tous les sets sont neufs et scellés : pas de colonne d'état.
+-- 1. Tables. Un set est neuf et scellé, sauf si « opened » est vrai.
 create table if not exists public.items (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
@@ -27,6 +27,8 @@ create table if not exists public.items (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- Set ouvert : la cote Brickfact (sets scellés) ne s'applique pas, seule une valeur manuelle compte
+alter table public.items add column if not exists opened boolean not null default false;
 create index if not exists items_user_idx on public.items (user_id);
 
 create or replace function public.touch_updated_at() returns trigger language plpgsql set search_path = '' as $$
@@ -47,9 +49,10 @@ create index if not exists price_history_user_date_idx on public.price_history (
 
 -- 2. Valeur actuelle : ligne la plus récente ; le même jour, la valeur manuelle l'emporte
 create or replace view public.item_values with (security_invoker = true) as
-  select distinct on (item_id) item_id, value, date, source
-  from public.price_history
-  order by item_id, date desc, (source = 'manuel') desc;
+  select distinct on (ph.item_id) ph.item_id, ph.value, ph.date, ph.source
+  from public.price_history ph join public.items i on i.id = ph.item_id
+  where ph.source = 'manuel' or not i.opened
+  order by ph.item_id, ph.date desc, (ph.source = 'manuel') desc;
 
 -- 3. Valeur totale dans le temps : un set compte de sa date d'achat à sa date de vente
 create or replace function public.collection_history(p_from date, p_step integer default 1)
@@ -62,7 +65,7 @@ returns table (d date, total numeric) language sql stable security invoker set s
     on (i.purchase_date is null or i.purchase_date <= g::date) and (i.sold_date is null or i.sold_date > g::date)
   left join lateral (
     select ph.value from public.price_history ph
-    where ph.item_id = i.id and ph.date <= g::date
+    where ph.item_id = i.id and ph.date <= g::date and (ph.source = 'manuel' or not i.opened)
     order by ph.date desc, (ph.source = 'manuel') desc limit 1
   ) p on true
   group by g order by g;

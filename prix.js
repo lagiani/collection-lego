@@ -41,7 +41,7 @@ export function movesAt(items, history, asOf, days) {
   const by = new Map();
   for (const h of history) (by.get(h.item_id) ?? by.set(h.item_id, []).get(h.item_id)).push(h);
   return items.map((i) => {
-    const rows = by.get(i.id) ?? [];
+    const rows = (by.get(i.id) ?? []).filter((h) => applies(i, h));
     const a = valueAt(rows, shiftDate(asOf, -days)), b = valueAt(rows, asOf);
     if (!a || !b || a.source !== b.source || !(Number(a.value) > 0)) return null;
     const unit = round2(b.value - a.value);
@@ -49,6 +49,8 @@ export function movesAt(items, history, asOf, days) {
   }).filter(Boolean);
 }
 
+// Un set ouvert n'est pas valorisé par Brickfact, qui ne cote que le scellé
+export const applies = (i, h) => h.source === 'manuel' || !i.opened;
 export const costOf = (i) => (i.purchase_price == null ? null : round2(i.purchase_price * i.quantity + Number(i.purchase_fees ?? 0)));
 export const proceedsOf = (i) => round2((i.sold_price ?? 0) * i.quantity - Number(i.sold_fees ?? 0));
 export const isSold = (i) => !!i.sold_date;

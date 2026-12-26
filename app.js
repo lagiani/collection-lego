@@ -1,10 +1,10 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { lineChart, donutChart } from './chart.js';
-import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift } from './prix.js';
+import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies } from './prix.js';
 import { parseCSV, readRow, sameKey, toCSV, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 1;
+const APP_VERSION = 2;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -221,7 +221,7 @@ async function viewDashboard() {
       <h2>Ce qui bouge</h2>${seg('moves', Object.keys(MOVES), pick.moves)}<div id="movebody"><p class="muted small">Chargement…</p></div>
       <h2>Répartition de la valeur</h2>${seg('splits', Object.keys(SPLITS), pick.split)}<div class="card" id="donut"></div>
       <h2>Top 5</h2>${itemList(top)}
-      <p class="lastrun small" id="lastrun">Cotes : sets neufs et scellés, estimation Brickfact en euros. Ce n'est pas un prix de vente garanti.</p>`;
+      <p class="lastrun small" id="lastrun">Cotes : estimation Brickfact en euros pour les sets scellés, valeur saisie à la main pour les sets ouverts. Ce n'est pas un prix de vente garanti.</p>`;
     const drawDonut = () => donutChart($('donut'), groupValues(items, SPLITS[pick.split]));
     drawDonut();
     onSeg('splits', (v) => { pick.split = v; drawDonut(); });
@@ -287,7 +287,7 @@ const SORTS = {
   'Nom': (a, b) => a.name.localeCompare(b.name, 'fr'),
   'Numéro': (a, b) => Number(a.set_number) - Number(b.set_number),
 };
-const STATES = { 'En collection': (i) => !isSold(i), 'Cadeaux': (i) => !isSold(i) && isGift(i), 'En plusieurs exemplaires': (i) => !isSold(i) && i.quantity > 1, 'En moins-value': (i) => !isSold(i) && gainOf(i)?.eur < 0, 'Sans cote': (i) => !isSold(i) && !i.current, 'Vendus': isSold };
+const STATES = { 'En collection': (i) => !isSold(i), 'Cadeaux': (i) => !isSold(i) && isGift(i), 'En plusieurs exemplaires': (i) => !isSold(i) && i.quantity > 1, 'En moins-value': (i) => !isSold(i) && gainOf(i)?.eur < 0, 'Ouverts': (i) => !isSold(i) && !!i.opened, 'Sans cote': (i) => !isSold(i) && !i.current, 'Vendus': isSold };
 const filters = { q: '', theme: '', state: 'En collection', sort: 'Valeur' };
 const fold = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -326,7 +326,7 @@ async function viewItem(id) {
       ['Acheté le', i.purchase_date && frDate(i.purchase_date)], ['Frais d\'achat', Number(i.purchase_fees) ? eur(i.purchase_fees) : null], ['Vendu le', i.sold_date && frDate(i.sold_date)], ['Notes', i.notes]].filter(([, v]) => v != null && v !== '');
     app.innerHTML = `
       ${i.image_url ? `<img class="big hero" referrerpolicy="no-referrer" alt="" data-name="${esc(i.set_number)}" src="${esc(i.image_url)}">` : ''}
-      <div class="itemhead"><h2>${esc(i.name)}</h2><div class="chips"><span class="chip">${esc(i.set_number)}</span><span class="chip">Neuf, scellé</span><span class="chip">×${i.quantity}</span>${isGift(i) ? '<span class="chip">Cadeau</span>' : ''}${isSold(i) ? '<span class="chip">Vendu</span>' : ''}</div></div>
+      <div class="itemhead"><h2>${esc(i.name)}</h2><div class="chips"><span class="chip">${esc(i.set_number)}</span><span class="chip">${i.opened ? 'Ouvert' : 'Neuf, scellé'}</span><span class="chip">×${i.quantity}</span>${isGift(i) ? '<span class="chip">Cadeau</span>' : ''}${isSold(i) ? '<span class="chip">Vendu</span>' : ''}</div></div>
       <div class="tiles quad" style="margin-top:14px">
         <div class="tile"><div class="label">${isSold(i) ? 'Vente nette' : 'Valeur'}</div><div class="val">${eur(isSold(i) ? proceedsOf(i) : valueOf(i))}</div><div class="sub">${isSold(i) ? `${eur(i.sold_price)} l'unité` : i.current ? `${eur(i.current.value)} l'unité` : 'sans cote'}</div></div>
         <div class="tile"><div class="label">Coût</div><div class="val">${eur(cost)}</div><div class="sub">${i.purchase_price == null ? 'non renseigné' : `${eur(i.purchase_price)} l'unité`}</div></div>
@@ -336,7 +336,7 @@ async function viewItem(id) {
       <h2>Historique de la cote (à l'unité)</h2><div class="card"><div class="chart" id="hist"><p class="muted small">Chargement…</p></div></div>
       <h2>Détails</h2><dl class="facts card">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
       <details class="card fold" style="margin-top:16px"><summary><strong>Saisir une valeur à la main</strong></summary>
-        <form id="manual" class="stack"><p class="muted small">Elle l'emporte sur la cote Brickfact du même jour, puis la prochaine cote qui change reprend la main.</p>
+        <form id="manual" class="stack"><p class="muted small">${i.opened ? 'Set ouvert : Brickfact ne cote que le scellé, donc seule la valeur que tu saisis ici compte. Pense à la mettre à jour.' : 'Elle l\'emporte sur la cote Brickfact du même jour, puis la prochaine cote qui change reprend la main.'}</p>
           <div class="row2"><div><label for="mvalue">Valeur unitaire (€)</label><input id="mvalue" name="value" inputmode="decimal" required></div><div><label for="mdate">Date</label><input id="mdate" type="date" max="${localDate()}" value="${localDate()}" required></div></div>
           <button class="primary">Enregistrer</button></form></details>
       ${isSold(i) ? '' : `<details class="card fold"><summary><strong>Marquer comme vendu</strong></summary>
@@ -346,7 +346,7 @@ async function viewItem(id) {
       <div class="actions">${isSold(i) ? '<button class="secondary" id="unsell">Annuler la vente</button>' : ''}<a class="btn" href="#/modifier/${i.id}">Modifier</a><button class="danger" id="delete">Supprimer</button></div>`;
     loadHistory().then((h) => {
       const by = new Map();
-      for (const r of h.filter((r) => r.item_id === i.id).sort((a, b) => a.date.localeCompare(b.date) || (a.source === 'manuel') - (b.source === 'manuel'))) by.set(r.date, { d: r.date, v: Number(r.value) });
+      for (const r of h.filter((r) => r.item_id === i.id && applies(i, r)).sort((a, b) => a.date.localeCompare(b.date) || (a.source === 'manuel') - (b.source === 'manuel'))) by.set(r.date, { d: r.date, v: Number(r.value) });
       const pts = [...by.values()], end = i.sold_date ?? localDate();
       if (pts.length && pts.at(-1).d < end) pts.push({ d: end, v: pts.at(-1).v });
       if ($('hist')) lineChart($('hist'), pts, { label: 'Cote', step: true });
@@ -394,14 +394,17 @@ async function viewForm(id) {
   const i = id ? all.find((x) => x.id === id) : null;
   if (id && !i) throw new Error('set introuvable');
   const themes = [...new Set(all.map((x) => x.theme).filter(Boolean))].sort();
+  // Colonne absente tant que schema.sql n'a pas été relancé
+  const canOpen = !all.length || 'opened' in all[0];
   return () => {
     const field = (name, label, attrs = '', value = i?.[name]) => `<div><label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" value="${esc(value ?? '')}" ${attrs}></div>`;
-    app.innerHTML = `<form id="form" class="card stack"><h2>${i ? 'Modifier le set' : 'Ajouter un set scellé'}</h2>
+    app.innerHTML = `<form id="form" class="card stack"><h2>${i ? 'Modifier le set' : 'Ajouter un set'}</h2>
       ${field('set_number', 'Numéro du set', 'inputmode="numeric" pattern="[0-9]{3,9}" title="3 à 9 chiffres" required')}
       ${field('name', 'Nom', 'required maxlength="200"')}
       ${field('theme', 'Thème', 'list="themes"')}<datalist id="themes">${themes.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>
       <div class="row2">${field('quantity', 'Quantité', 'type="number" min="1" required', i?.quantity ?? 1)}${field('purchase_date', 'Date d\'achat', 'type="date"')}</div>
       <div class="row2">${field('purchase_price', 'Prix payé à l\'unité (€), 0 = cadeau', 'inputmode="decimal"')}${field('purchase_fees', 'Frais totaux (€)', 'inputmode="decimal"')}</div>
+      ${canOpen ? `<label class="check"><input type="checkbox" id="f-opened"${i?.opened ? ' checked' : ''}><span>Set ouvert (non scellé) : pas de cote automatique, valeur à saisir à la main</span></label>` : ''}
       ${field('notes', 'Notes')}
       ${i ? '' : `${field('value', 'Valeur actuelle à l\'unité (€), facultatif', 'inputmode="decimal"')}<p class="muted small">La cote et l'image arrivent au prochain relevé.</p>`}
       <button class="primary">Enregistrer</button></form>`;
@@ -409,7 +412,7 @@ async function viewForm(id) {
       e.preventDefault();
       busy(e.target.querySelector('button.primary'), async () => {
         const text = (k) => $(`f-${k}`).value.trim() || null;
-        const row = { set_number: text('set_number'), name: text('name'), theme: text('theme'), quantity: Number(text('quantity')), purchase_date: text('purchase_date'), purchase_price: amount('f-purchase_price', 'prix', true), purchase_fees: amount('f-purchase_fees', 'frais', true), notes: text('notes') };
+        const row = { set_number: text('set_number'), name: text('name'), theme: text('theme'), quantity: Number(text('quantity')), purchase_date: text('purchase_date'), purchase_price: amount('f-purchase_price', 'prix', true), purchase_fees: amount('f-purchase_fees', 'frais', true), notes: text('notes'), ...(canOpen ? { opened: $('f-opened').checked } : {}) };
         const value = i ? null : amount('f-value', 'valeur', true);
         let target = i?.id;
         if (i) {
@@ -468,7 +471,9 @@ async function viewData() {
         ${rows.length ? '<button class="primary" id="doimport" style="margin-top:10px">Importer</button>' : ''}<pre class="log muted" id="ilog"></pre>`;
       $('doimport')?.addEventListener('click', (e) => busy(e.target, async () => {
         const log = (m) => { if ($('ilog')) $('ilog').textContent = m; };
-        for (const x of rows) x.item.id ??= crypto.randomUUID();
+        // Mêmes colonnes sur toutes les lignes d'un envoi ; « opened » seulement si le fichier contient un set ouvert
+        const anyOpened = rows.some((x) => x.item.opened);
+        for (const x of rows) { x.item.id ??= crypto.randomUUID(); if (anyOpened) x.item.opened ??= false; }
         // Relançable après une coupure : mêmes identifiants, rien n'est créé deux fois
         await insertAll('items', rows.map((x) => x.item), { onConflict: 'id', ignoreDuplicates: true }, log);
         await insertAll('price_history', rows.filter((x) => x.price).map((x) => ({ item_id: x.item.id, date: x.price.date ?? localDate(), value: x.price.value, source: x.price.source })), { onConflict: 'item_id,date,source', ignoreDuplicates: true }, log);
