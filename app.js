@@ -4,7 +4,7 @@ import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies
 import { parseCSV, readRow, sameKey, toCSV, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 12;
+const APP_VERSION = 13;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -712,7 +712,7 @@ async function viewData() {
       <section class="card stack" style="margin-top:14px"><h2>Exporter</h2><a class="btn" href="#/assurance">Inventaire pour l'assurance (PDF)</a><button class="secondary" id="xcsv">Exporter en CSV</button><button class="secondary" id="xjson">Sauvegarde complète (JSON)</button><p class="muted small">Ces fichiers contiennent tes prix d'achat : ne les mets pas dans le dépôt GitHub.</p></section>
       <section class="card stack" style="margin-top:14px"><h2>Restaurer une sauvegarde</h2><p class="muted small">Fichier .json, .pkbk ou .zip téléchargé depuis GitHub. Rien n'est écrasé : seul ce qui manque est ajouté.</p>
         <form id="restore" class="stack"><input type="file" id="bfile" accept=".json,.pkbk,.zip" aria-label="Sauvegarde" required><div><label for="bpw">Mot de passe (fichier chiffré)</label><input id="bpw" type="password" autocomplete="off"></div><button class="secondary">Restaurer</button></form><pre class="log muted" id="blog"></pre></section>
-      <div class="center" style="margin-top:28px"><h2>Compte</h2><p class="muted small">Connecté : ${user.email ? esc(user.email) : 'hors ligne'}</p><p class="small"><a href="#/motdepasse">Changer mon mot de passe</a></p>
+      <div class="center" style="margin-top:28px"><p class="muted small">Connecté : ${user.email ? esc(user.email) : 'hors ligne'}</p><p class="small"><a href="#/motdepasse">Changer mon mot de passe</a></p>
       <p class="muted small">Version de l'appli : ${APP_VERSION}</p></div>`;
     $('csv').addEventListener('change', async () => {
       const file = $('csv').files[0];
