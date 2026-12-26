@@ -4,7 +4,7 @@ import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies
 import { parseCSV, readRow, sameKey, toCSV, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 5;
+const APP_VERSION = 6;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

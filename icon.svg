@@ -1,6 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#f2b705"/>
-  <g fill="#b3261e"><rect x="136" y="150" width="96" height="60" rx="12"/><rect x="280" y="150" width="96" height="60" rx="12"/></g>
-  <rect x="96" y="196" width="320" height="176" rx="20" fill="#d93a2f"/>
-  <rect x="96" y="332" width="320" height="40" rx="20" fill="#b3261e"/>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="34%" r="80%"><stop offset="0" stop-color="#ffe06a"/><stop offset=".55" stop-color="#ffc51f"/><stop offset="1" stop-color="#f09a00"/></radialGradient>
+    <radialGradient id="sh" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#7a4300" stop-opacity=".55"/><stop offset="1" stop-color="#7a4300" stop-opacity="0"/></radialGradient>
+    <linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff6a55"/><stop offset="1" stop-color="#f0402f"/></linearGradient>
+    <linearGradient id="l" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e2281b"/><stop offset="1" stop-color="#c41a10"/></linearGradient>
+    <linearGradient id="r" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b3150c"/><stop offset="1" stop-color="#8f0d07"/></linearGradient>
+    <linearGradient id="cyl"><stop offset="0" stop-color="#f04a3a"/><stop offset=".35" stop-color="#e0301f"/><stop offset="1" stop-color="#9c1009"/></linearGradient>
+    <linearGradient id="stud" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff9484"/><stop offset="1" stop-color="#f54a38"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <ellipse cx="256" cy="395.3" rx="205" ry="62" fill="url(#sh)"/>
+  <g stroke-linejoin="round">
+    <polygon points="72.4,201.4 256.0,307.4 256.0,429.3 72.4,323.3" fill="url(#l)" stroke="url(#l)" stroke-width="6"/>
+    <polygon points="439.6,201.4 256.0,307.4 256.0,429.3 439.6,323.3" fill="url(#r)" stroke="url(#r)" stroke-width="6"/>
+    <polygon points="256.0,95.4 439.6,201.4 256.0,307.4 72.4,201.4" fill="url(#t)" stroke="url(#t)" stroke-width="6"/>
+    <polyline points="72.4,201.4 256.0,307.4 439.6,201.4" fill="none" stroke="#ff9d8f" stroke-width="4" stroke-linecap="round" opacity=".8"/>
+    <polyline points="256.0,307.4 256.0,429.3" fill="none" stroke="#ff7a69" stroke-width="3" stroke-linecap="round" opacity=".45"/>
+    <ellipse cx="263.0" cy="153.4" rx="43.2" ry="25.2" fill="#8f1009" opacity=".35"/>
+    <path d="M215.8 127.2V148.4A40.2 23.2 0 0 0 296.2 148.4V127.2Z" fill="url(#cyl)"/>
+    <ellipse cx="256.0" cy="127.2" rx="40.2" ry="23.2" fill="url(#stud)"/>
+    <ellipse cx="354.8" cy="206.4" rx="43.2" ry="25.2" fill="#8f1009" opacity=".35"/>
+    <path d="M307.6 180.2V201.4A40.2 23.2 0 0 0 388.0 201.4V180.2Z" fill="url(#cyl)"/>
+    <ellipse cx="347.8" cy="180.2" rx="40.2" ry="23.2" fill="url(#stud)"/>
+    <ellipse cx="171.2" cy="206.4" rx="43.2" ry="25.2" fill="#8f1009" opacity=".35"/>
+    <path d="M124.0 180.2V201.4A40.2 23.2 0 0 0 204.4 201.4V180.2Z" fill="url(#cyl)"/>
+    <ellipse cx="164.2" cy="180.2" rx="40.2" ry="23.2" fill="url(#stud)"/>
+    <ellipse cx="263.0" cy="259.4" rx="43.2" ry="25.2" fill="#8f1009" opacity=".35"/>
+    <path d="M215.8 233.2V254.4A40.2 23.2 0 0 0 296.2 254.4V233.2Z" fill="url(#cyl)"/>
+    <ellipse cx="256.0" cy="233.2" rx="40.2" ry="23.2" fill="url(#stud)"/>
+  </g>
 </svg>
