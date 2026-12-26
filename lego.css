@@ -12,9 +12,8 @@ nav.bottom { grid-template-columns: repeat(4, 1fr); }
 pre.log { white-space: pre-wrap; font-size: .8rem; margin: 8px 0 0; }
 a.btn { display: block; text-align: center; text-decoration: none; font-weight: 600; border-radius: 10px; padding: 12px 16px; background: var(--accent); color: var(--accent-ink); }
 @media (min-width: 560px) { .list.grid { grid-template-columns: repeat(4, 1fr); } }
-/* Rubriques repliables de l'accueil */
-.section { margin-top: 14px; }
-.section .card { padding: 10px; background: var(--bg); }
+/* Classement des thèmes : pas d'image */
+.list li a.themerow { grid-template-columns: 1fr auto; }
 /* Inventaire pour l'assurance : lisible sur téléphone, tableau complet à l'impression */
 @media screen and (max-width: 560px) { .assurdoc { overflow-x: auto; } table.assur:not(.sum) { min-width: 520px; } }
 @media print { a { color: inherit; } #toast { display: none !important; } table.assur { font-size: 11px; } .assurdoc h2 { break-after: avoid; } table.assur img { print-color-adjust: exact; } }

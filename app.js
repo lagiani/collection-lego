@@ -4,7 +4,7 @@ import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies
 import { parseCSV, readRow, sameKey, toCSV, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -219,7 +219,7 @@ const onSeg = (id, fn) => $(id).addEventListener('click', (e) => {
 const RANGES = { '30 j': [30, 1], '90 j': [90, 1], '1 an': [365, 7], '3 ans': [1095, 14] };
 const MOVES = { '7 jours': 7, '30 jours': 30 };
 const SPLITS = { 'Thème': (i) => i.theme || 'Sans thème', 'Disponibilité': (i) => i.retirement ?? 'Inconnue', 'Année de sortie': (i) => String(i.release_year ?? 'Inconnue') };
-const pick = { range: '90 j', moves: '30 jours', split: 'Thème', open: { moves: false, top: false } };
+const pick = { range: '90 j', moves: '30 jours', split: 'Thème', tile: null };
 
 function groupValues(items, keyOf) {
   const sums = new Map();
@@ -246,6 +246,11 @@ async function viewDashboard() {
       app.innerHTML = '<section class="card stack"><h2>Ta collection est vide</h2><p>Importe ton fichier CSV : les données vont directement dans ta base Supabase privée.</p><a class="btn" href="#/donnees">Importer mon CSV</a></section>';
       return;
     }
+    const themes = [...items.reduce((m, i) => (i.current ? m.set(i.theme || 'Sans thème', round2((m.get(i.theme || 'Sans thème') ?? 0) + valueOf(i))) : m), new Map())].sort((a, b) => b[1] - a[1]);
+    moveLists = {
+      top: `<p class="muted small">Classés par valeur d'un exemplaire.</p>${itemList(top, (i) => eur(i.current.value))}`,
+      themes: `<ul class="list">${themes.slice(0, 10).map(([t, v]) => { const n = items.filter((i) => (i.theme || 'Sans thème') === t).length; return `<li><a class="themerow" href="#/catalogue" data-theme="${esc(t)}"><span><span class="name">${esc(t)}</span><br><span class="sub">${plural(n, 'set')}</span></span><span class="price">${eur(v)}<br><span class="sub">${total ? Math.round((v / total) * 100) : 0} %</span></span></a></li>`; }).join('')}</ul>`,
+    };
     const hits = (wishes ?? []).filter(wishHit).length, opps = Object.values(findOpportunities(items, wishes ?? [], deals ?? [])).flat(), nOpp = opps.length;
     const todo = items.filter((i) => missingOf(i).length).length, priced = [...items, ...(wishes ?? []), ...(deals ?? [])].some((x) => shopOf(x) != null);
     app.innerHTML = `
@@ -270,9 +275,12 @@ async function viewDashboard() {
       <h2>Répartition de la valeur</h2>${seg('splits', Object.keys(SPLITS), pick.split)}<div class="card" id="donut"></div>
       <h2>Évolution de la valeur</h2>${seg('ranges', Object.keys(RANGES), pick.range)}
       <div class="card"><div class="chart" id="chart"><p class="muted small">Chargement…</p></div></div>
-      <details class="card fold section" id="sec-moves"${pick.open.moves ? ' open' : ''}><summary><strong>Ce qui bouge</strong><span class="muted small" id="movesum"></span></summary>${seg('moves', Object.keys(MOVES), pick.moves)}<div id="movebody"><p class="muted small">Chargement…</p></div></details>
-      <details class="card fold section" id="sec-top"${pick.open.top ? ' open' : ''}><summary><strong>Top 5</strong><span class="muted small">par exemplaire</span></summary>${itemList(top, (i) => eur(i.current.value))}</details>
-      <p class="lastrun small" id="lastrun">Cotes : estimation Brickfact en euros pour les sets scellés, valeur saisie à la main pour les sets ouverts. Ce n'est pas un prix de vente garanti.</p></div>`;
+      <h2 id="moves-title">Ce qui bouge</h2>${seg('moves', Object.keys(MOVES), pick.moves)}<p class="small" id="movesum"><span class="muted">Chargement…</span></p>
+      <div class="tiles opptiles" id="movetiles">${[['up', 'Hausses', '…', 'up'], ['down', 'Baisses', '…', 'down'], ['top', 'Top 5 sets', `sur ${items.filter((i) => i.current).length}`, ''], ['themes', `Top ${Math.min(10, themes.length)} thèmes`, `sur ${themes.length}`, '']]
+    .map(([k, label, val, cls]) => `<button class="tile" type="button" data-tile="${k}" aria-pressed="false" aria-controls="movebody"><div class="label">${label}</div><div class="val ${cls}">${val}</div></button>`).join('')}</div>
+      <div id="movebody"></div>
+      <details class="howto small muted"><summary>ⓘ D'où viennent les valeurs ?</summary><p>Sets scellés : estimation de marché Brickfact en euros, à l'unité, relevée chaque matin. Sets ouverts : valeur que tu saisis à la main, car Brickfact ne cote que le scellé. Ce sont des estimations, pas des prix de vente garantis ; frais de vente et port ne sont pas déduits.</p></details>
+      <p class="lastrun small" id="lastrun">Dernier relevé des prix : …</p></div>`;
     bindSearch(all, wishes ?? []);
     drawSignals(items, total);
     const drawDonut = () => donutChart($('donut'), groupValues(items, SPLITS[pick.split]));
@@ -286,12 +294,13 @@ async function viewDashboard() {
     $('trendtile').addEventListener('click', () => {
       pick.moves = '30 jours';
       $('moves').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.textContent === pick.moves));
+      pick.tile = $('trendtile').querySelector('.val').classList.contains('down') ? 'down' : 'up';
       drawMoves(items);
-      $('sec-moves').open = true;
-      $('sec-moves').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('moves-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
-    // Rubriques repliées au départ ; l'état choisi est gardé tant que l'application reste ouverte
-    for (const k of ['moves', 'top']) $(`sec-${k}`).addEventListener('toggle', (e) => { pick.open[k] = e.target.open; });
+    // Une tuile touchée ouvre sa liste, une seconde fois la referme ; le choix est gardé tant que l'application reste ouverte
+    $('movetiles').addEventListener('click', (e) => { const t = e.target.closest('[data-tile]'); if (t) { pick.tile = pick.tile === t.dataset.tile ? null : t.dataset.tile; showMoveList(); } });
+    $('movebody').addEventListener('click', (e) => { const a = e.target.closest('[data-theme]'); if (a) Object.assign(filters, { q: '', theme: a.dataset.theme, state: 'En collection' }); });
     showLastRun();
   };
 }
@@ -354,33 +363,46 @@ async function drawChart() {
   lineChart($('chart'), first < 0 ? [] : pts.slice(first), { label: 'Valeur totale' });
 }
 
+let moveLists = {};
+function showMoveList() {
+  if (!$('movebody')) return;
+  for (const t of $('movetiles').children) t.setAttribute('aria-pressed', t.dataset.tile === pick.tile);
+  $('movebody').innerHTML = pick.tile ? moveLists[pick.tile] ?? '<p class="muted small">Chargement…</p>' : '';
+}
 async function drawMoves(items) {
-  const range = pick.moves;
-  let html, summary = '';
+  const range = pick.moves, since = shiftDate(localDate(), -MOVES[range]);
+  let sum, up = [], down = [], failed = false;
   try {
     const moves = movesAt(items, await loadHistory(), localDate(), MOVES[range]).sort((a, b) => b.delta - a.delta);
-    const note = (m) => `<span class="${tone(m.delta)}">${signed(m.delta)}</span><br><span class="sub">${pct(m.pct)}</span>`;
-    const block = (title, list) => { const by = new Map(list.map((m) => [m.i.id, m])); return list.length ? `<details class="card fold" open><summary><strong>${title}</strong><span class="muted small">${list.length}</span></summary>${itemList(list.slice(0, 5).map((m) => m.i), (i) => note(by.get(i.id)))}</details>` : ''; };
-    const up = moves.filter((m) => m.delta > 0), down = moves.filter((m) => m.delta < 0).reverse();
+    up = moves.filter((m) => m.delta > 0); down = moves.filter((m) => m.delta < 0).reverse();
     const net = round2(moves.reduce((s, m) => s + m.delta, 0));
-    if (moves.length) summary = `<span class="${tone(net)}">${signed(net, eur0)}</span> en ${range}`;
-    html = moves.length ? `<p class="small muted">Effet des cotes : <strong class="${tone(net)}">${signed(net)}</strong>, achats et ventes exclus. Les 5 plus fortes de chaque sens.</p>${block('Hausses', up)}${block('Baisses', down)}` : '<p class="muted small">Pas encore assez d\'historique sur cette période.</p>';
-  } catch (e) { html = `<p class="muted small">Variations indisponibles : ${esc(e.message)}</p>`; }
-  if ($('movebody') && range === pick.moves) { $('movebody').innerHTML = html; $('movesum').innerHTML = summary; }
+    sum = moves.length ? `Depuis le ${frDate(since)} : <strong class="${tone(net)}">${signed(net)}</strong> sur ${plural(moves.length, 'set')} dont la cote a changé.` : `<span class="muted">Aucune cote n'a changé depuis le ${frDate(since)}, ou l'historique est encore trop court.</span>`;
+  } catch (e) { failed = true; sum = `<span class="muted">Variations indisponibles : ${esc(e.message)}</span>`; }
+  if (!$('movebody') || range !== pick.moves) return;
+  $('movesum').innerHTML = sum;
+  for (const [k, list, none] of [['up', up, 'Aucune hausse'], ['down', down, 'Aucune baisse']]) {
+    const by = new Map(list.map((m) => [m.i.id, m]));
+    $('movetiles').querySelector(`[data-tile="${k}"] .val`).textContent = failed ? '—' : plural(list.length, 'set');
+    moveLists[k] = list.length ? `${list.length > 5 ? '<p class="muted small">Les 5 plus fortes, en euros.</p>' : ''}${itemList(list.slice(0, 5).map((m) => m.i), (i) => { const m = by.get(i.id); return `<span class="${tone(m.delta)}">${signed(m.delta)}</span><br><span class="sub">${pct(m.pct)}</span>`; })}` : `<p class="muted small">${failed ? 'Indisponible.' : `${none} sur cette période.`}</p>`;
+  }
+  showMoveList();
 }
 
 // Dernier relevé, d'après GitHub Actions ; le dépôt se déduit de l'adresse GitHub Pages
 async function showLastRun() {
   const owner = location.hostname.match(/^([\w-]+)\.github\.io$/)?.[1], repo = location.pathname.split('/')[1];
-  if (!owner || !repo) return;
-  try {
+  let run = null;
+  if (owner && repo) try {
     const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/actions/workflows/prix.yml/runs?per_page=1&status=completed`);
-    const run = (await res.json()).workflow_runs?.[0];
-    if (!run || !$('lastrun')) return;
-    const late = run.conclusion !== 'success' || Date.now() - Date.parse(run.updated_at) > 36 * 3600e3;
-    $('lastrun').classList.toggle('late', late);
-    $('lastrun').insertAdjacentHTML('afterbegin', `<strong>Dernier relevé : ${esc(new Date(run.updated_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}${run.conclusion === 'success' ? '' : ', en échec'}</strong><br>`);
+    run = (await res.json()).workflow_runs?.[0];
   } catch { /* information facultative */ }
+  const el = $('lastrun');
+  if (!el) return;
+  if (!run) { el.textContent = 'Dernier relevé des prix : information indisponible.'; return; }
+  const at = new Date(run.updated_at), day = localDate(at), ok = run.conclusion === 'success';
+  const when = day === localDate() ? 'aujourd\'hui' : day === shiftDate(localDate(), -1) ? 'hier' : `le ${frDate(day)}`;
+  el.classList.toggle('late', !ok || Date.now() - at > 36 * 3600e3);
+  el.innerHTML = `Dernier relevé des prix : ${when} à ${at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}, <strong>${ok ? 'réussi' : 'échoué'}</strong>`;
 }
 
 // ---------------------------------------------------------------------------
