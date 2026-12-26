@@ -1,6 +1,6 @@
 // Service worker : application installable et interface disponible hors ligne. Les données Supabase ne passent pas ici.
 // L'adresse GitHub Pages est partagée avec la collection Pokémon : ne toucher qu'aux caches « lego- ».
-const CACHE = 'lego-v6';
+const CACHE = 'lego-v7';
 const SHELL = ['./', 'index.html', 'styles.css', 'lego.css', 'app.js', 'chart.js', 'prix.js', 'csv.js', 'config.js', 'vendor/supabase.js', 'icon.svg?v=2', 'icon-192.png?v=2', 'icon-512.png?v=2', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

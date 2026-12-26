@@ -18,3 +18,11 @@ a.btn { display: block; text-align: center; text-decoration: none; font-weight: 
 /* Inventaire pour l'assurance : lisible sur téléphone, tableau complet à l'impression */
 @media screen and (max-width: 560px) { .assurdoc { overflow-x: auto; } table.assur:not(.sum) { min-width: 520px; } }
 @media print { a { color: inherit; } #toast { display: none !important; } table.assur { font-size: 11px; } .assurdoc h2 { break-after: avoid; } table.assur img { print-color-adjust: exact; } }
+/* Souhaits, opportunités et tuiles de l'accueil */
+.tiles.mini button.tile { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.ttile .thumb, .ttile img.thumb { aspect-ratio: 1; height: auto; }
+.ttile .badge.opp { color: #fff; }
+.ttile .badge.opp.strong { background: var(--up); color: #0d1a12; }
+.wactions { display: flex; gap: 10px; flex-wrap: wrap; }
+.wactions .link { padding: 0; font-size: inherit; }
+@media (min-width: 560px) { .tgrid { grid-template-columns: repeat(3, 1fr); } }

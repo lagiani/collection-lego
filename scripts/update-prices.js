@@ -6,7 +6,9 @@ import { supabase } from './supabase.js';
 
 const db = supabase();
 const items = await db.selectAll('items?select=*&sold_date=is.null&order=id');
-if (!items.length) {
+// Table absente (404) tant que schema.sql n'a pas été relancé
+const wishes = await db.selectAll('wishlist?select=*&order=id').catch((e) => { if (e.status === 404) return []; throw e; });
+if (!items.length && !wishes.length) {
   console.log('Aucun set à relever : importe d\'abord la collection dans l\'application.');
   process.exit(0);
 }
@@ -43,7 +45,7 @@ for (const [number, lines] of bySet) {
     if (rows.length >= 500) await flush();
     // Fiche du set (image, pièces, statut) : à l'ajout, puis une fois par mois
     if (lines.some((i) => !i.details_at || Date.now() - Date.parse(i.details_at) > DETAILS_MAX_AGE)) {
-      const d = await source.details(number);
+      const { name, ...d } = await source.details(number);
       for (const i of lines) await db.write('PATCH', `items?id=eq.${i.id}`, { ...d, details_at: new Date().toISOString() });
       detailed++;
     }
@@ -57,8 +59,36 @@ for (const [number, lines] of bySet) {
 await flush();
 console.log(`${priced} sets cotés, ${empty} sans cote, ${failed} en erreur, ${written} changements de cote enregistrés, ${detailed} fiches complétées.`);
 for (const [why, n] of reasons) console.log(`  ${n} × ${why}`);
+
+// Souhaits, puis prix en boutique : après les cotes, qui passent en premier si la limite de la source est atteinte.
+// Un échec ici est signalé dans le journal sans faire échouer le relevé.
+let shops = 0, wished = 0, missed = 0;
+const attempt = async (fn) => {
+  if (quota) return;
+  try { await fn(); } catch (e) { if (e.supabase) throw e; missed++; if (e instanceof QuotaError) quota = 'boutiques'; }
+};
+const quotaOnPrices = quota;
+for (const w of wishes) await attempt(async () => {
+  const row = { value: (await source.values(w.set_number)).at(-1)?.value ?? null };
+  if (!w.details_at || Date.now() - Date.parse(w.details_at) > DETAILS_MAX_AGE) {
+    const { name, ...d } = await source.details(w.set_number);
+    Object.assign(row, d, { name: w.name ?? name, details_at: new Date().toISOString() });
+  }
+  await db.write('PATCH', `wishlist?id=eq.${w.id}`, row);
+  wished++;
+});
+// Un seul appel par set, même s'il est à la fois possédé et souhaité
+const targets = new Map();
+for (const w of wishes) targets.set(w.set_number, [`wishlist?id=eq.${w.id}`]);
+if (items.length && 'shop_at' in items[0]) for (const [number, lines] of bySet) targets.set(number, [...(targets.get(number) ?? []), ...lines.map((i) => `items?id=eq.${i.id}`)]);
+for (const [number, paths] of targets) await attempt(async () => {
+  const row = { ...await source.shop(number), shop_at: new Date().toISOString() };
+  for (const path of paths) await db.write('PATCH', path, row);
+  shops++;
+});
+console.log(`${wished} souhaits et ${shops} prix en boutique mis à jour, ${missed} en erreur.`);
 // Échec visible (GitHub envoie un e-mail) si la source ne répond plus correctement
-if (quota || priced < toPrice * 0.8) {
+if (quotaOnPrices || priced < toPrice * 0.8) {
   console.error('Relevé incomplet : moins de 80 % des sets cotés, ou limite de la source atteinte.');
   process.exit(1);
 }

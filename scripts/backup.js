@@ -25,8 +25,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   if (!password) { console.log('BACKUP_PASSWORD non défini : pas de sauvegarde.'); process.exit(0); }
   if (password.length < 12) { console.error('BACKUP_PASSWORD trop court : 12 caractères au moins.'); process.exit(1); }
   const db = supabase();
-  const [items, history] = await Promise.all([db.selectAll('items?select=*&order=id'), db.selectAll('price_history?select=*&order=id')]);
-  const text = JSON.stringify({ app: 'collection-lego', exported_at: new Date().toISOString(), items, history });
+  const [items, history, wishes] = await Promise.all([db.selectAll('items?select=*&order=id'), db.selectAll('price_history?select=*&order=id'),
+    db.selectAll('wishlist?select=*&order=id').catch((e) => { if (e.status === 404) return []; throw e; })]);
+  const text = JSON.stringify({ app: 'collection-lego', exported_at: new Date().toISOString(), items, history, wishes });
   fs.mkdirSync('sauvegarde', { recursive: true });
   const file = `sauvegarde/collection-lego-${new Date().toISOString().slice(0, 10)}.pkbk`;
   fs.writeFileSync(file, encrypt(text, password));

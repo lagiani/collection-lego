@@ -2,8 +2,9 @@
 
 Application web, installable sur téléphone, pour suivre la valeur d'une collection de sets LEGO neufs et scellés, avec quelques sets ouverts. Bâtie sur le modèle de [collection-pokemon](https://github.com/lagiani/collection-pokemon) : GitHub Pages, Supabase, relevé quotidien par GitHub Actions.
 
-- **Accueil** : valeur totale, plus-value, courbe, hausses et baisses, répartition.
+- **Accueil** : recherche, valeur totale, plus-value, courbe, hausses et baisses, répartition.
 - **Catalogue** : recherche, filtres, tri ; fiche avec historique de la cote.
+- **Souhaits** avec prix cible, **opportunités** (prix en boutique livré au moins 15 % sous sa médiane de 90 jours, sans dépasser le prix conseillé ni la cote), **variations** de plus de 15 % en 7 jours, **marché 30 jours**, fiches **à compléter**.
 - **Ventes** totales ou partielles, valeurs manuelles, mode discret, consultation hors ligne.
 - **Données** : inventaire PDF pour l'assurance, import et export CSV, sauvegarde JSON, restauration.
 
@@ -37,6 +38,7 @@ La collection et les prix d'achat sont **uniquement dans Supabase**. Ne mets jam
 - Une ligne n'est enregistrée que si la cote change. Chaque relevé relit 30 jours, donc rattrape une panne plus courte.
 - **Set ouvert** (case dans « Modifier », ou état `Ouvert` dans le CSV) : la cote Brickfact est ignorée, seule la valeur saisie à la main compte.
 - Une valeur manuelle l'emporte sur la cote du même jour ; la prochaine cote qui change reprend la main.
+- Prix en boutique (`assess_deal`) : relevés seulement pour les sets possédés et souhaités, jamais pour tout le catalogue Brickfact. Un échec sur ces prix ne fait pas échouer le relevé.
 - Le relevé échoue, et GitHub prévient, si moins de 80 % des sets sont cotés.
 - Changer de source : remplacer `scripts/brickfact.js`.
 

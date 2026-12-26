@@ -29,6 +29,12 @@ create table if not exists public.items (
 );
 -- Set ouvert : la cote Brickfact (sets scellés) ne s'applique pas, seule une valeur manuelle compte
 alter table public.items add column if not exists opened boolean not null default false;
+-- Prix en boutique du jour (livré), prix habituel (médiane de 90 jours), complétés par le relevé
+alter table public.items add column if not exists shop_price numeric(10,2);
+alter table public.items add column if not exists shop_usual numeric(10,2);
+alter table public.items add column if not exists shop_name text;
+alter table public.items add column if not exists shop_url text;
+alter table public.items add column if not exists shop_at timestamptz;
 create index if not exists items_user_idx on public.items (user_id);
 
 create or replace function public.touch_updated_at() returns trigger language plpgsql set search_path = '' as $$
@@ -46,6 +52,30 @@ create table if not exists public.price_history (
   unique (item_id, date, source)
 );
 create index if not exists price_history_user_date_idx on public.price_history (user_id, date);
+
+-- Souhaits : le numéro et le prix cible sont saisis, le reste est complété par le relevé
+create table if not exists public.wishlist (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  set_number text not null check (set_number ~ '^[0-9]{3,9}$'),
+  name text,
+  target_price numeric(10,2) check (target_price >= 0),
+  notes text,
+  pieces integer,
+  release_year integer,
+  retirement text,
+  rrp numeric(10,2),
+  image_url text,
+  details_at timestamptz,
+  value numeric(10,2),
+  shop_price numeric(10,2),
+  shop_usual numeric(10,2),
+  shop_name text,
+  shop_url text,
+  shop_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique (user_id, set_number)
+);
 
 -- 2. Valeur actuelle : ligne la plus récente ; le même jour, la valeur manuelle l'emporte
 create or replace view public.item_values with (security_invoker = true) as
@@ -82,11 +112,16 @@ create policy "prix_proprietaire" on public.price_history for all to authenticat
   using (user_id = (select auth.uid()))
   with check (user_id = (select auth.uid()) and exists (select 1 from public.items i where i.id = item_id and i.user_id = (select auth.uid())));
 
+alter table public.wishlist enable row level security;
+drop policy if exists "souhaits_proprietaire" on public.wishlist;
+create policy "souhaits_proprietaire" on public.wishlist for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+
 -- 5. Droits des rôles de l'API : rien pour les visiteurs non connectés
 grant usage on schema public to authenticated, service_role;
-revoke all on public.items, public.price_history, public.item_values from anon;
+revoke all on public.items, public.wishlist, public.price_history, public.item_values from anon;
 revoke execute on function public.collection_history(date, integer) from public, anon;
-grant select, insert, update, delete on public.items, public.price_history to authenticated, service_role;
+grant select, insert, update, delete on public.items, public.wishlist, public.price_history to authenticated, service_role;
 grant select on public.item_values to authenticated, service_role;
 grant usage, select on all sequences in schema public to authenticated, service_role;
 grant execute on function public.collection_history(date, integer) to authenticated, service_role;

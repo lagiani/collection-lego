@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergePoints, valueAt, movesAt, costOf, proceedsOf } from '../prix.js';
+import { mergePoints, valueAt, movesAt, costOf, proceedsOf, opportunity, median, isAlert } from '../prix.js';
 import { parseCSV, readRow, sameKey, toCSV } from '../csv.js';
 import { encrypt, decrypt } from '../scripts/backup.js';
 import { availability } from '../scripts/brickfact.js';
@@ -96,4 +96,23 @@ test('sauvegarde : relue avec le bon mot de passe seulement', () => {
   const b = encrypt('{"a":"é"}', 'un mot de passe long');
   assert.equal(decrypt(b, 'un mot de passe long'), '{"a":"é"}');
   assert.throws(() => decrypt(b, 'un autre mot de passe'));
+});
+
+test('opportunité : décote réelle, plafonnée au prix conseillé et à la cote', () => {
+  const now = Date.parse('2026-12-26T12:00:00Z'), shop_at = '2026-12-26T06:00:00Z';
+  const o = (x, value) => opportunity({ shop_at, ...x }, value, now);
+  assert.equal(Math.round(o({ shop_price: 19.9, shop_usual: 24.58, rrp: 27.99 }, 20.13).drop * 100), 19);
+  assert.equal(o({ shop_price: 75, shop_usual: 88.91, rrp: 44.99 }, 39.93), null, 'set retiré vendu trop cher');
+  assert.equal(o({ shop_price: 558.99, shop_usual: 649.99, rrp: 649.99 }, 541.67), null, '14 % ne suffit pas');
+  assert.equal(o({ shop_price: 10, shop_usual: null, rrp: 20 }, 20), null, 'pas assez d\'historique');
+  assert.equal(o({ shop_price: 10, shop_usual: 20, rrp: 20, shop_at: '2026-12-20T06:00:00Z' }, 20), null, 'prix trop vieux');
+  assert.equal(median([3, 1, 2]), 2);
+  assert.equal(median([4, 1, 2, 3]), 2.5);
+  assert.equal(median([]), null);
+});
+
+test('alerte de variation : 15 % et 1 € au moins', () => {
+  assert.equal(isAlert({ pct: -16, unit: -2 }), true);
+  assert.equal(isAlert({ pct: 30, unit: 0.9 }), false);
+  assert.equal(isAlert({ pct: 14.9, unit: 50 }), false);
 });

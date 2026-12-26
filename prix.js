@@ -49,6 +49,27 @@ export function movesAt(items, history, asOf, days) {
   }).filter(Boolean);
 }
 
+// Alerte « Variations » : mêmes seuils que la collection Pokémon
+export const ALERT = { pct: 15, minEur: 1, days: 7 };
+export const isAlert = (m) => Math.abs(m.pct) >= ALERT.pct && Math.abs(m.unit) >= ALERT.minEur;
+
+export const median = (values) => {
+  const v = values.map(Number).filter((n) => n > 0).sort((a, b) => a - b), m = v.length >> 1;
+  return v.length ? round2(v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2) : null;
+};
+
+// Opportunité : prix en boutique, livré, nettement sous son prix habituel (médiane de 90 jours).
+// Plafond : ni au-dessus du prix conseillé, ni au-dessus de la cote (le plus haut des deux). Sans lui, un set retiré,
+// revendu trois fois son prix puis « soldé » à deux fois, passerait pour une affaire.
+export const OPP = { min: 0.15, strong: 0.30, minDays: 20, maxAgeDays: 3 };
+export const shopOf = (x, now = Date.now()) => (x.shop_price > 0 && x.shop_at && now - Date.parse(x.shop_at) < OPP.maxAgeDays * 864e5 ? Number(x.shop_price) : null);
+export function opportunity(x, value, now = Date.now()) {
+  const price = shopOf(x, now), usual = Number(x.shop_usual);
+  if (price == null || !(usual > 0) || price > Math.max(Number(x.rrp) || 0, Number(value) || 0)) return null;
+  const drop = 1 - price / usual;
+  return drop >= OPP.min ? { drop, price, usual } : null;
+}
+
 // Un set ouvert n'est pas valorisé par Brickfact, qui ne cote que le scellé
 export const applies = (i, h) => h.source === 'manuel' || !i.opened;
 export const costOf = (i) => (i.purchase_price == null ? null : round2(i.purchase_price * i.quantity + Number(i.purchase_fees ?? 0)));

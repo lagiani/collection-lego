@@ -1,10 +1,10 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { lineChart, donutChart } from './chart.js';
-import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies } from './prix.js';
+import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies, ALERT, isAlert, OPP, opportunity, shopOf } from './prix.js';
 import { parseCSV, readRow, sameKey, toCSV, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 6;
+const APP_VERSION = 7;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -29,6 +29,9 @@ if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
   app.innerHTML = '<div class="notice">Configuration manquante : renseigne SUPABASE_URL et SUPABASE_ANON_KEY dans <code>config.js</code> (voir README).</div>';
   throw new Error('config.js non renseigné');
 }
+// Lien d'e-mail périmé ou déjà utilisé : Supabase renvoie l'erreur dans l'adresse
+const linkError = new URLSearchParams(location.hash.slice(1)).get('error_code');
+if (linkError) history.replaceState(null, '', location.pathname);
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 let user = null;
 const check = ({ data, error }) => { if (error) throw error; return data; };
@@ -49,8 +52,8 @@ async function selectAll(build) {
 const SNAPSHOT = 'lego-hors-ligne';
 const isNetErr = (e) => !navigator.onLine || /fetch|network|load failed/i.test(e?.message ?? '');
 const readSnapshot = () => { try { const s = JSON.parse(localStorage.getItem(SNAPSHOT)); return Array.isArray(s?.items) ? s : null; } catch { return null; } };
-let cache = null, generation = 0, offline = false;
-const invalidate = () => { cache = null; historyCache = null; generation++; };
+let cache = null, wishCache = null, generation = 0, offline = false;
+const invalidate = () => { cache = null; wishCache = null; historyCache = null; generation++; };
 
 function setOffline(savedAt) {
   offline = !!savedAt;
@@ -82,6 +85,11 @@ async function loadItems() {
 }
 let historyCache = null;
 const loadHistory = () => historyCache ??= selectAll(() => sb.from('price_history').select('item_id,date,value,source').order('id')).catch((e) => { historyCache = null; throw e; });
+// Souhaits ; null tant que la table n'existe pas (schema.sql à relancer)
+const loadWishes = () => wishCache ??= selectAll(() => sb.from('wishlist').select('*').order('created_at', { ascending: false }).order('id'))
+  .catch((e) => { wishCache = null; if (['PGRST205', '42P01'].includes(e.code)) return null; throw e; });
+const wishName = (w) => w.name || `Set ${w.set_number}`;
+const wishHit = (w) => w.target_price != null && shopOf(w) != null && shopOf(w) <= Number(w.target_price);
 window.addEventListener('online', () => { if (offline) { invalidate(); route(); } });
 
 const valueOf = (i) => (i.current ? round2(i.current.value * i.quantity) : null);
@@ -98,9 +106,9 @@ let routeSeq = 0;
 async function route() {
   if (!user) return viewLogin();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
-  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (['item', 'modifier'].includes(name) ? 'catalogue' : name === 'assurance' ? 'donnees' : name)));
+  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (['item', 'modifier'].includes(name) ? 'catalogue' : ['assurance', 'motdepasse'].includes(name) ? 'donnees' : ['souhaits', 'opportunites', 'acompleter'].includes(name) ? '' : name)));
   const seq = ++routeSeq;
-  const view = { '': viewDashboard, catalogue: viewCatalogue, item: viewItem, ajouter: viewForm, modifier: viewForm, donnees: viewData, assurance: viewInsurance }[name] ?? viewDashboard;
+  const view = { '': viewDashboard, catalogue: viewCatalogue, item: viewItem, ajouter: viewForm, modifier: viewForm, donnees: viewData, assurance: viewInsurance, souhaits: viewWishes, opportunites: viewOpportunities, acompleter: viewTodo, motdepasse: viewPassword }[name] ?? viewDashboard;
   try {
     // Chaque vue renvoie son affichage : une page lente n'écrase pas celle ouverte entre-temps
     const render = await view(arg);
@@ -130,6 +138,7 @@ function viewLogin() {
       <div><label for="email">E-mail</label><input id="email" type="email" autocomplete="email" required></div>
       <div><label for="pw">Mot de passe</label><input id="pw" type="password" autocomplete="current-password" minlength="8" required></div>
       <button class="primary" type="submit">Se connecter</button>
+      <button class="link" type="button" id="forgot">Mot de passe oublié ?</button>
       <button class="secondary" type="button" id="signup">Créer mon compte (première fois)</button>
       <p class="muted small">Une fois ton compte créé, désactive les inscriptions dans Supabase (voir le README).</p>
     </form>`;
@@ -140,12 +149,38 @@ function viewLogin() {
     const { error } = await sb.auth.signInWithPassword(creds());
     if (error) toast(`Connexion impossible : ${error.message}`, 6000);
   });
+  $('forgot').addEventListener('click', async (e) => {
+    if (!$('email').reportValidity()) return;
+    e.target.disabled = true;
+    const { error } = await sb.auth.resetPasswordForEmail($('email').value.trim(), { redirectTo: location.origin + location.pathname });
+    e.target.disabled = false;
+    if (error) return toast(error.status === 429 ? 'Trop de demandes : réessaie dans une heure.' : `Envoi impossible : ${error.message}`, 8000);
+    toast('Si un compte existe à cette adresse, un e-mail vient de partir. Ouvre son lien pour choisir un nouveau mot de passe.', 10000);
+  });
   $('signup').addEventListener('click', async () => {
     if (!form.reportValidity()) return;
     const { data, error } = await sb.auth.signUp({ ...creds(), options: { emailRedirectTo: location.origin + location.pathname } });
     if (error) return toast(`Création impossible : ${error.message}`, 6000);
     if (!data.session) toast('Compte créé. Valide l\'e-mail reçu, puis connecte-toi.', 8000);
   });
+}
+
+// Nouveau mot de passe : depuis le lien « mot de passe oublié », ou depuis l'onglet Données
+async function viewPassword() {
+  return () => {
+    app.innerHTML = `<form id="newpw" class="card stack"><h2>Nouveau mot de passe</h2>
+      <div><label for="pw1">Nouveau mot de passe (8 caractères au moins)</label><input id="pw1" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div><label for="pw2">Confirme-le</label><input id="pw2" type="password" autocomplete="new-password" minlength="8" required></div>
+      <button class="primary">Enregistrer</button></form>`;
+    $('newpw').addEventListener('submit', (e) => {
+      e.preventDefault();
+      busy(e.target.querySelector('button'), async () => {
+        if ($('pw1').value !== $('pw2').value) throw new Error('les deux mots de passe sont différents');
+        check(await sb.auth.updateUser({ password: $('pw1').value }));
+        toast('Mot de passe changé.'); go('#/');
+      });
+    });
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -190,7 +225,7 @@ function groupValues(items, keyOf) {
 }
 
 async function viewDashboard() {
-  const all = await loadItems();
+  const [all, wishes] = await Promise.all([loadItems(), loadWishes().catch(() => undefined)]);
   const items = all.filter((i) => !isSold(i)), sold = all.filter(isSold);
   const sum = (list, f) => round2(list.reduce((s, i) => s + (f(i) ?? 0), 0));
   const units = items.reduce((s, i) => s + i.quantity, 0);
@@ -207,8 +242,12 @@ async function viewDashboard() {
       app.innerHTML = '<section class="card stack"><h2>Ta collection est vide</h2><p>Importe ton fichier CSV : les données vont directement dans ta base Supabase privée.</p><a class="btn" href="#/donnees">Importer mon CSV</a></section>';
       return;
     }
+    const hits = (wishes ?? []).filter(wishHit).length, opps = findOpportunities(items, wishes ?? []), nOpp = opps.wished.length + opps.owned.length;
+    const todo = items.filter((i) => missingOf(i).length).length, priced = [...items, ...(wishes ?? [])].some((x) => shopOf(x) != null);
     app.innerHTML = `
-      <div class="muted small">Valeur estimée de la collection</div>
+      <input id="gq" type="search" placeholder="Rechercher un set : nom ou numéro" aria-label="Rechercher" autocomplete="off">
+      <div id="gres" hidden></div><div id="home">
+      <div class="muted small" style="margin-top:14px">Valeur estimée de la collection</div>
       <div class="hero">${eur(total)}</div>
       <div class="muted small">${plural(items.length, 'set')} · ${plural(units, 'exemplaire')}${missing ? ` · ${missing} sans cote` : ''}</div>
       <div class="tiles" style="margin-top:14px">
@@ -217,12 +256,21 @@ async function viewDashboard() {
         <div class="tile"><div class="label">Dont cadeaux</div><div class="val">${eur0(sum(gifts, valueOf))}</div></div>
         ${sold.length ? `<div class="tile"><div class="label">Ventes nettes</div><div class="val">${eur0(sum(sold, proceedsOf))}</div></div><div class="tile"><div class="label">Gain réalisé</div><div class="val ${tone(sum(realized, (i) => gainOf(i).eur))}">${signed(sum(realized, (i) => gainOf(i).eur), eur0)}</div></div>` : ''}
       </div>
+      <div class="tiles mini" style="margin-top:8px">
+        <a class="tile" href="#/souhaits"><div class="label">Souhaits ›</div><div class="val">${wishes ? wishes.length : '—'}</div><div class="sub">${wishes === null ? 'base à mettre à jour' : !wishes ? 'indisponible' : !wishes.length ? 'liste vide' : hits ? `<strong class="up">${hits} à ta cible</strong>` : 'aucun à ta cible'}</div></a>
+        <a class="tile" href="#/opportunites"><div class="label">Opportunités ›</div><div class="val">${priced ? nOpp : '—'}</div><div class="sub">${!priced ? 'au prochain relevé' : nOpp ? `jusqu'à −${Math.round(Math.max(...[...opps.wished, ...opps.owned].map((r) => r.o.drop)) * 100)} %` : 'aucune décote'}</div></a>
+        <a class="tile" href="#/acompleter"><div class="label">À compléter ›</div><div class="val">${todo}</div><div class="sub">${todo ? `set${todo > 1 ? 's' : ''}` : 'tout est renseigné'}</div></a>
+        <button class="tile" type="button" id="vartile" aria-expanded="false" aria-controls="alerts"><div class="label">Variations ›</div><div class="val">…</div><div class="sub">&gt; ${ALERT.pct} % en ${ALERT.days} j</div></button>
+        <button class="tile" type="button" id="trendtile"><div class="label">Marché 30 j ›</div><div class="val">…</div><div class="sub">&nbsp;</div></button>
+      </div><div id="alerts" hidden></div>
       <h2>Répartition de la valeur</h2>${seg('splits', Object.keys(SPLITS), pick.split)}<div class="card" id="donut"></div>
       <h2>Évolution de la valeur</h2>${seg('ranges', Object.keys(RANGES), pick.range)}
       <div class="card"><div class="chart" id="chart"><p class="muted small">Chargement…</p></div></div>
       <details class="card fold section" id="sec-moves"${pick.open.moves ? ' open' : ''}><summary><strong>Ce qui bouge</strong><span class="muted small" id="movesum"></span></summary>${seg('moves', Object.keys(MOVES), pick.moves)}<div id="movebody"><p class="muted small">Chargement…</p></div></details>
       <details class="card fold section" id="sec-top"${pick.open.top ? ' open' : ''}><summary><strong>Top 5</strong><span class="muted small">par exemplaire</span></summary>${itemList(top, (i) => eur(i.current.value))}</details>
-      <p class="lastrun small" id="lastrun">Cotes : estimation Brickfact en euros pour les sets scellés, valeur saisie à la main pour les sets ouverts. Ce n'est pas un prix de vente garanti.</p>`;
+      <p class="lastrun small" id="lastrun">Cotes : estimation Brickfact en euros pour les sets scellés, valeur saisie à la main pour les sets ouverts. Ce n'est pas un prix de vente garanti.</p></div>`;
+    bindSearch(all, wishes ?? []);
+    drawSignals(items, total);
     const drawDonut = () => donutChart($('donut'), groupValues(items, SPLITS[pick.split]));
     drawDonut();
     onSeg('splits', (v) => { pick.split = v; drawDonut(); });
@@ -230,10 +278,61 @@ async function viewDashboard() {
     onSeg('ranges', (v) => { pick.range = v; drawChart(); });
     drawMoves(items);
     onSeg('moves', (v) => { pick.moves = v; drawMoves(items); });
+    $('vartile').addEventListener('click', () => { const open = $('alerts').hidden; $('alerts').hidden = !open; $('vartile').setAttribute('aria-expanded', open); });
+    $('trendtile').addEventListener('click', () => {
+      pick.moves = '30 jours';
+      $('moves').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.textContent === pick.moves));
+      drawMoves(items);
+      $('sec-moves').open = true;
+      $('sec-moves').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     // Rubriques repliées au départ ; l'état choisi est gardé tant que l'application reste ouverte
     for (const k of ['moves', 'top']) $(`sec-${k}`).addEventListener('toggle', (e) => { pick.open[k] = e.target.open; });
     showLastRun();
   };
+}
+
+// Recherche de l'accueil : collection, ventes et souhaits ; un numéro inconnu peut être ajouté directement
+let searchQ = '';
+const matches = (text, q) => { const t = fold(text); return fold(q).split(/\s+/).filter(Boolean).every((w) => t.includes(w)); };
+function bindSearch(all, wishes) {
+  const input = $('gq');
+  input.value = searchQ;
+  const draw = () => {
+    searchQ = input.value;
+    const q = searchQ.trim();
+    $('gres').hidden = !q; $('home').hidden = !!q;
+    if (!q) return;
+    const found = all.filter((i) => matches(`${i.set_number} ${i.name} ${i.theme}`, q)).sort((a, b) => isSold(a) - isSold(b) || (valueOf(b) ?? 0) - (valueOf(a) ?? 0));
+    const wished = wishes.filter((w) => matches(`${w.set_number} ${w.name}`, q));
+    const isNew = /^\d{3,9}$/.test(q) && ![...all, ...wishes].some((x) => x.set_number === q);
+    $('gres').innerHTML = `${found.length ? `<h2>Ma collection <span class="muted small">${found.length}</span></h2>${itemList(found.slice(0, 30))}${found.length > 30 ? '<p class="muted small">Les 30 premiers : précise ta recherche.</p>' : ''}` : ''}
+      ${wished.length ? `<h2>Mes souhaits <span class="muted small">${wished.length}</span></h2><ul class="list">${wished.map((w) => `<li><a href="#/souhaits">${thumb(w)}<span><span class="name">${esc(wishName(w))}</span><br><span class="sub">${esc(w.set_number)}</span></span><span class="price">${shopOf(w) == null ? '<span class="muted">sans prix</span>' : eur(shopOf(w))}</span></a></li>`).join('')}</ul>` : ''}
+      ${found.length || wished.length ? '' : '<p class="muted">Rien dans ta collection ni dans tes souhaits.</p>'}
+      ${isNew ? `<div class="actions"><a class="btn" href="#/souhaits" data-new>Ajouter ${esc(q)} à mes souhaits</a><a class="btn" href="#/ajouter" data-new>Ajouter ${esc(q)} à ma collection</a></div>` : ''}`;
+  };
+  $('gres').addEventListener('click', (e) => { if (e.target.closest('[data-new]')) { draft = searchQ.trim(); searchQ = ''; } });
+  input.addEventListener('input', draw);
+  draw();
+}
+let draft = null;
+const takeDraft = () => { const d = draft; draft = null; return d; };
+
+// Tuiles « Variations » et « Marché 30 j » : mêmes règles que « Ce qui bouge »
+async function drawSignals(items, total) {
+  const set = (id, val, cls, sub) => { const t = $(id); if (!t) return; t.querySelector('.val').textContent = val; t.querySelector('.val').className = `val ${cls}`; if (sub != null) t.querySelector('.sub').textContent = sub; };
+  let hist;
+  try { hist = await loadHistory(); } catch { set('vartile', '—', '', 'indisponible'); set('trendtile', '—', '', 'indisponible'); return; }
+  const hits = movesAt(items, hist, localDate(), ALERT.days).filter(isAlert).sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
+  set('vartile', hits.length, hits.length ? 'warn' : '');
+  if ($('alerts')) {
+    const by = new Map(hits.map((m) => [m.i.id, m]));
+    $('alerts').innerHTML = hits.length
+      ? `<div class="card alert"><strong>${plural(hits.length, 'variation')} de plus de ${ALERT.pct} % en ${ALERT.days} jours</strong>${itemList(hits.map((m) => m.i), (i) => { const m = by.get(i.id); return `<span class="${tone(m.delta)}">${pct(m.pct)}</span><br><span class="sub">${signed(m.delta)}</span>`; })}</div>`
+      : `<div class="card"><p class="muted small">Aucune cote n'a bougé de plus de ${ALERT.pct} % (et d'au moins ${ALERT.minEur} €) en ${ALERT.days} jours.</p></div>`;
+  }
+  const moves = movesAt(items, hist, localDate(), 30), net = round2(moves.reduce((s, m) => s + m.delta, 0));
+  if (moves.length) set('trendtile', signed(net, eur0), tone(net), total - net > 0 ? pct((net / (total - net)) * 100) : ''); else set('trendtile', '—', '', 'pas d\'historique');
 }
 
 async function drawChart() {
@@ -278,6 +377,115 @@ async function showLastRun() {
     $('lastrun').classList.toggle('late', late);
     $('lastrun').insertAdjacentHTML('afterbegin', `<strong>Dernier relevé : ${esc(new Date(run.updated_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}${run.conclusion === 'success' ? '' : ', en échec'}</strong><br>`);
   } catch { /* information facultative */ }
+}
+
+// ---------------------------------------------------------------------------
+// Souhaits, opportunités, à compléter
+// ---------------------------------------------------------------------------
+const NEED_SCHEMA = '<div class="notice">Cette page a besoin d\'une mise à jour de la base : relance <code>supabase/schema.sql</code> dans Supabase (SQL Editor), puis recharge.</div>';
+const shopLink = (x) => (/^https:\/\/brickfact\.com\//.test(x.shop_url ?? '') ? `<a href="${esc(x.shop_url)}" target="_blank" rel="noopener">Comparer ›</a>` : '');
+
+async function viewWishes() {
+  const [items, wishes] = await Promise.all([loadItems(), loadWishes()]);
+  const number = takeDraft();
+  if (!wishes) return () => { app.innerHTML = `<h2>Souhaits</h2>${NEED_SCHEMA}`; };
+  const owned = new Map();
+  for (const i of items) if (!isSold(i)) owned.set(i.set_number, (owned.get(i.set_number) ?? 0) + i.quantity);
+  const list = [...wishes].sort((a, b) => wishHit(b) - wishHit(a)), known = list.filter((w) => shopOf(w) != null);
+  const card = (w) => `<li class="ttile${wishHit(w) ? ' hit' : ''}"><div class="timg">${thumb(w)}${wishHit(w) ? '<span class="badge hitb">à ta cible</span>' : ''}</div>
+    <div class="tname">${esc(wishName(w))}</div>
+    <div class="tsub">${esc([w.set_number, w.retirement, owned.has(w.set_number) && `tu en as ${owned.get(w.set_number)}`].filter(Boolean).join(' · '))}</div>
+    <div class="tprice"><strong>${shopOf(w) == null ? 'Sans prix' : eur(shopOf(w))}</strong> <span class="tsub">${shopOf(w) == null ? (w.shop_at ? 'aucune offre trouvée' : w.details_at || Date.now() - Date.parse(w.created_at) < 36 * 3600e3 ? 'au prochain relevé' : 'numéro inconnu de Brickfact ?') : esc(w.shop_name ?? '')}</span></div>
+    <div class="tsub">Cible ${w.target_price == null ? '—' : eur(w.target_price)}${w.value == null ? '' : ` · cote ${eur(w.value)}`}</div>${w.notes ? `<div class="tsub">${esc(w.notes)}</div>` : ''}
+    <div class="small wactions">${shopLink(w)}<button class="link" type="button" data-target="${w.id}">Cible</button><button class="link" type="button" data-remove="${w.id}">Retirer</button></div></li>`;
+  return () => {
+    app.innerHTML = `<h2>Souhaits</h2>
+      ${list.length ? `<p class="muted small">${plural(list.length, 'souhait')}${known.length ? ` · tout acheter : ${eur(known.reduce((s, w) => s + shopOf(w), 0))}${known.length < list.length ? `, ${list.length - known.length} sans prix` : ''}` : ''}</p><ul class="tgrid">${list.map(card).join('')}</ul>` : '<p class="muted">Aucun souhait pour l\'instant.</p>'}
+      <form id="wform" class="card stack" style="margin-top:16px"><h2>Ajouter un souhait</h2>
+        <div class="row2"><div><label for="w-number">Numéro du set</label><input id="w-number" inputmode="numeric" pattern="[0-9]{3,9}" title="3 à 9 chiffres" required value="${esc(number ?? '')}"></div><div><label for="w-target">Prix cible (€), facultatif</label><input id="w-target" inputmode="decimal"></div></div>
+        <div><label for="w-notes">Notes, facultatif</label><input id="w-notes" maxlength="500"></div>
+        <button class="primary">Ajouter</button></form>
+      <p class="muted small">Nom, image et prix arrivent au prochain relevé. Prix : meilleure offre livrée parmi les boutiques suivies par Brickfact ; le stock n'est pas vérifié.</p>`;
+    $('wform').addEventListener('submit', (e) => {
+      e.preventDefault();
+      busy(e.target.querySelector('button'), async () => {
+        const set_number = $('w-number').value.trim();
+        if (wishes.some((w) => w.set_number === set_number)) throw new Error('ce set est déjà dans tes souhaits');
+        // Set déjà possédé : sa fiche est connue, inutile d'attendre le relevé
+        const { name, pieces, release_year, retirement, rrp, image_url } = items.find((i) => i.set_number === set_number) ?? {};
+        check(await sb.from('wishlist').insert({ set_number, target_price: amount('w-target', 'prix cible', true), notes: $('w-notes').value.trim() || null, name, pieces, release_year, retirement, rrp, image_url }));
+        invalidate(); toast('Ajouté à tes souhaits.'); go('#/souhaits');
+      });
+    });
+    app.querySelector('.tgrid')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button'), w = b && wishes.find((x) => x.id === (b.dataset.target ?? b.dataset.remove));
+      if (!w) return;
+      if (b.dataset.remove) {
+        if (confirm(`Retirer « ${wishName(w)} » de tes souhaits ?`)) busy(b, async () => { check(await sb.from('wishlist').delete().eq('id', w.id)); invalidate(); route(); });
+        return;
+      }
+      const v = prompt('Prix cible (€), vide pour aucun :', w.target_price == null ? '' : String(w.target_price).replace('.', ','));
+      if (v == null) return;
+      busy(b, async () => {
+        const n = v.trim() ? num(v) : null;
+        if (v.trim() && !(n >= 0 && n < 1e8)) throw new Error('prix cible illisible');
+        check(await sb.from('wishlist').update({ target_price: n == null ? null : round2(n) }).eq('id', w.id));
+        invalidate(); route();
+      });
+    });
+  };
+}
+
+function findOpportunities(items, wishes) {
+  const byDrop = (a, b) => b.o.drop - a.o.drop, owned = new Map();
+  for (const i of items) { const r = owned.get(i.set_number); if (r) r.units += i.quantity; else owned.set(i.set_number, { x: i, units: i.quantity, o: opportunity(i, i.opened ? null : i.current?.value) }); }
+  const wished = wishes.map((w) => ({ x: w, units: owned.get(w.set_number)?.units ?? 0, o: opportunity(w, w.value) })).filter((r) => r.o).sort(byDrop);
+  const seen = new Set(wished.map((r) => r.x.set_number));
+  return { wished, owned: [...owned.values()].filter((r) => r.o && !seen.has(r.x.set_number)).sort(byDrop) };
+}
+async function viewOpportunities() {
+  const [all, wishes] = await Promise.all([loadItems(), loadWishes()]);
+  const items = all.filter((i) => !isSold(i)), { wished, owned } = findOpportunities(items, wishes ?? []);
+  const card = ({ x, units, o }) => `<li class="ttile"><div class="timg">${thumb(x)}<span class="badge opp${o.drop >= OPP.strong ? ' strong' : ''}">−${Math.round(o.drop * 100)} %</span></div>
+    <div class="tname">${esc(wishName(x))}</div><div class="tsub">${esc([x.set_number, x.retirement, units && `tu en as ${units}`].filter(Boolean).join(' · '))}</div>
+    <div class="tprice"><strong>${eur(o.price)}</strong> <s>${eur(o.usual)}</s></div><div class="tsub">${esc(x.shop_name ?? '')}${x.rrp ? ` · conseillé ${eur(x.rrp)}` : ''}</div><div class="small wactions">${shopLink(x)}</div></li>`;
+  const block = (title, rows, empty) => `<h2>${title} <span class="muted small">${rows.length}</span></h2>${rows.length ? `<ul class="tgrid">${rows.map(card).join('')}</ul>` : `<p class="muted">${empty}</p>`}`;
+  return () => {
+    if (!wishes) { app.innerHTML = `<h2>Opportunités d'achat</h2>${NEED_SCHEMA}`; return; }
+    const none = [...items, ...wishes].some((x) => shopOf(x) != null) ? null : 'Prix en boutique pas encore relevés : ils arrivent au prochain relevé.';
+    app.innerHTML = `<h2>Opportunités d'achat</h2>
+      <p class="muted small">Prix livré du jour, au moins ${OPP.min * 100} % sous sa médiane des 90 derniers jours (barrée), sans dépasser le prix conseillé ni la cote. Ce sont des signaux à vérifier : le stock n'est pas contrôlé, et seules les boutiques suivies par Brickfact comptent.</p>
+      ${block('Mes souhaits', wished, none ?? (wishes.length ? 'Aucun souhait en décote aujourd\'hui.' : 'Ta liste de souhaits est vide : ajoute-y les sets à surveiller.'))}
+      ${block('Déjà dans ma collection', owned, none ?? 'Aucun de tes sets en décote aujourd\'hui.')}`;
+  };
+}
+
+const MISSING = { valeur: 'Sans valeur', ancienne: 'Valeur ancienne', achat: 'Sans prix d\'achat', date: 'Sans date d\'achat', image: 'Sans image', theme: 'Sans thème' };
+const STALE_DAYS = 90;
+function missingOf(i) {
+  const m = [];
+  if (!i.current) m.push(['valeur', i.opened ? 'valeur à saisir' : i.details_at ? 'pas de cote Brickfact' : 'cote au prochain relevé']);
+  // Seul un set ouvert reste sur une valeur manuelle : celle d'un scellé est remplacée par la cote
+  else if (i.current.source === 'manuel' && i.current.date < shiftDate(localDate(), -STALE_DAYS)) m.push(['ancienne', `valeur du ${frDate(i.current.date)}`]);
+  if (i.purchase_price == null) m.push(['achat', 'sans prix d\'achat']);
+  if (!i.purchase_date) m.push(['date', 'sans date d\'achat']);
+  if (!i.image_url) m.push(['image', i.details_at ? 'sans image' : 'image au prochain relevé']);
+  if (!i.theme) m.push(['theme', 'sans thème']);
+  return m;
+}
+async function viewTodo() {
+  const rows = (await loadItems()).filter((i) => !isSold(i)).map((i) => ({ i, m: missingOf(i) })).filter((r) => r.m.length);
+  let kind = '';
+  return () => {
+    if (!rows.length) { app.innerHTML = '<h2>À compléter</h2><p class="muted">Rien à compléter : tout est renseigné.</p>'; return; }
+    const count = (k) => rows.filter((r) => r.m.some(([c]) => c === k)).length;
+    const draw = () => {
+      const list = rows.filter((r) => !kind || r.m.some(([c]) => c === kind)), notes = new Map(list.map((r) => [r.i.id, r.m.map(([, t]) => t).join('<br>')]));
+      app.innerHTML = `<h2>À compléter</h2><div class="seg" id="kinds">${[['', 'Tout', rows.length], ...Object.entries(MISSING).map(([k, l]) => [k, l, count(k)]).filter(([, , n]) => n)].map(([k, l, n]) => `<button type="button" data-k="${k}" aria-pressed="${k === kind}">${l} (${n})</button>`).join('')}</div>${itemList(list.map((r) => r.i), (i) => `<span class="sub">${notes.get(i.id)}</span>`)}`;
+      $('kinds').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { kind = b.dataset.k; draw(); } });
+    };
+    draw();
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -327,6 +535,7 @@ async function viewItem(id) {
   const g = gainOf(i), cost = costOf(i);
   return () => {
     const facts = [['Thème', i.theme], ['Pièces', i.pieces?.toLocaleString('fr-FR')], ['Sortie', i.release_year], ['Disponibilité', i.retirement], ['Prix conseillé', i.rrp == null ? null : eur(i.rrp)],
+      ['Prix en boutique', shopOf(i) == null ? null : `${eur(shopOf(i))} livré${i.shop_name ? `, ${i.shop_name}` : ''}`],
       ['Acheté le', i.purchase_date && frDate(i.purchase_date)], ['Frais d\'achat', Number(i.purchase_fees) ? eur(i.purchase_fees) : null], ['Vendu le', i.sold_date && frDate(i.sold_date)], ['Notes', i.notes]].filter(([, v]) => v != null && v !== '');
     app.innerHTML = `
       ${i.image_url ? `<img class="big hero" referrerpolicy="no-referrer" alt="" data-name="${esc(i.set_number)}" src="${esc(i.image_url)}">` : ''}
@@ -399,11 +608,11 @@ async function viewForm(id) {
   if (id && !i) throw new Error('set introuvable');
   const themes = [...new Set(all.map((x) => x.theme).filter(Boolean))].sort();
   // Colonne absente tant que schema.sql n'a pas été relancé
-  const canOpen = !all.length || 'opened' in all[0];
+  const canOpen = !all.length || 'opened' in all[0], number = i ? null : takeDraft();
   return () => {
     const field = (name, label, attrs = '', value = i?.[name]) => `<div><label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" value="${esc(value ?? '')}" ${attrs}></div>`;
     app.innerHTML = `<form id="form" class="card stack"><h2>${i ? 'Modifier le set' : 'Ajouter un set'}</h2>
-      ${field('set_number', 'Numéro du set', 'inputmode="numeric" pattern="[0-9]{3,9}" title="3 à 9 chiffres" required')}
+      ${field('set_number', 'Numéro du set', 'inputmode="numeric" pattern="[0-9]{3,9}" title="3 à 9 chiffres" required', i?.set_number ?? number)}
       ${field('name', 'Nom', 'required maxlength="200"')}
       ${field('theme', 'Thème', 'list="themes"')}<datalist id="themes">${themes.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>
       <div class="row2">${field('quantity', 'Quantité', 'type="number" min="1" required', i?.quantity ?? 1)}${field('purchase_date', 'Date d\'achat', 'type="date"')}</div>
@@ -423,7 +632,7 @@ async function viewForm(id) {
           // Autre numéro : la fiche et les cotes de l'ancien set ne valent plus rien
           const other = row.set_number !== i.set_number;
           if (other && !confirm('Le numéro change : l\'historique des cotes de l\'ancien set sera effacé. Continuer ?')) return;
-          if (other) { check(await sb.from('price_history').delete().eq('item_id', i.id)); Object.assign(row, { pieces: null, release_year: null, retirement: null, rrp: null, image_url: null, details_at: null }); }
+          if (other) { check(await sb.from('price_history').delete().eq('item_id', i.id)); Object.assign(row, { pieces: null, release_year: null, retirement: null, rrp: null, image_url: null, details_at: null }, 'shop_at' in i ? { shop_price: null, shop_usual: null, shop_name: null, shop_url: null, shop_at: null } : {}); }
           check(await sb.from('items').update(row).eq('id', i.id));
         } else {
           target = crypto.randomUUID();
@@ -447,7 +656,7 @@ function download(name, content, type) {
 async function insertAll(table, rows, options, log) {
   for (let k = 0; k < rows.length; k += 200) {
     check(await sb.from(table).upsert(rows.slice(k, k + 200), options));
-    log(`${table === 'items' ? 'Sets' : 'Cotes'} : ${Math.min(k + 200, rows.length)}/${rows.length}`);
+    log(`${{ items: 'Sets', wishlist: 'Souhaits' }[table] ?? 'Cotes'} : ${Math.min(k + 200, rows.length)}/${rows.length}`);
   }
 }
 
@@ -460,7 +669,7 @@ async function viewData() {
       <section class="card stack" style="margin-top:14px"><h2>Exporter</h2><a class="btn" href="#/assurance">Inventaire pour l'assurance (PDF)</a><button class="secondary" id="xcsv">Exporter en CSV</button><button class="secondary" id="xjson">Sauvegarde complète (JSON)</button><p class="muted small">Ces fichiers contiennent tes prix d'achat : ne les mets pas dans le dépôt GitHub.</p></section>
       <section class="card stack" style="margin-top:14px"><h2>Restaurer une sauvegarde</h2><p class="muted small">Fichier .json, .pkbk ou .zip téléchargé depuis GitHub. Rien n'est écrasé : seul ce qui manque est ajouté.</p>
         <form id="restore" class="stack"><input type="file" id="bfile" accept=".json,.pkbk,.zip" aria-label="Sauvegarde" required><div><label for="bpw">Mot de passe (fichier chiffré)</label><input id="bpw" type="password" autocomplete="off"></div><button class="secondary">Restaurer</button></form><pre class="log muted" id="blog"></pre></section>
-      <p class="muted small center">Version ${APP_VERSION} · ${plural(items.length, 'ligne')}<br>LEGO® est une marque du groupe LEGO, qui n'est pas lié à cette application.</p>`;
+      <p class="muted small center">Version ${APP_VERSION} · ${plural(items.length, 'ligne')}<br><a href="#/motdepasse">Changer mon mot de passe</a><br>LEGO® est une marque du groupe LEGO, qui n'est pas lié à cette application.</p>`;
     $('csv').addEventListener('change', async () => {
       const file = $('csv').files[0];
       if (!file) return;
@@ -486,8 +695,8 @@ async function viewData() {
     });
     $('xcsv').addEventListener('click', () => download(`collection-lego-${localDate()}.csv`, toCSV(items), 'text/csv;charset=utf-8'));
     $('xjson').addEventListener('click', (e) => busy(e.target, async () => {
-      const history = await selectAll(() => sb.from('price_history').select('*').order('id'));
-      download(`collection-lego-${localDate()}.json`, JSON.stringify({ app: 'collection-lego', exported_at: new Date().toISOString(), items: items.map(({ current, ...i }) => i), history }), 'application/json');
+      const history = await selectAll(() => sb.from('price_history').select('*').order('id')), wishes = (await loadWishes()) ?? [];
+      download(`collection-lego-${localDate()}.json`, JSON.stringify({ app: 'collection-lego', exported_at: new Date().toISOString(), items: items.map(({ current, ...i }) => i), history, wishes }), 'application/json');
     }));
     $('restore').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -497,6 +706,7 @@ async function viewData() {
         // user_id retiré : tout revient au compte connecté
         await insertAll('items', b.items.map(({ user_id, current, ...r }) => r), { onConflict: 'id', ignoreDuplicates: true }, log);
         await insertAll('price_history', b.history.map(({ id, user_id, ...r }) => r), { onConflict: 'item_id,date,source', ignoreDuplicates: true }, log);
+        if (b.wishes?.length) await insertAll('wishlist', b.wishes.map(({ id, user_id, ...r }) => r), { onConflict: 'user_id,set_number', ignoreDuplicates: true }, log);
         invalidate(); toast('Sauvegarde restaurée.'); go('#/');
       });
     });
@@ -616,6 +826,8 @@ $('logout').addEventListener('click', async () => {
 });
 sb.auth.onAuthStateChange((event, session) => {
   const before = user?.id;
+  // Lien « mot de passe oublié » : la session est ouverte, il reste à choisir le nouveau mot de passe
+  if (event === 'PASSWORD_RECOVERY') setTimeout(() => go('#/motdepasse'), 0);
   user = session?.user ?? null;
   // Sans réseau, la session peut ne pas se rafraîchir : lecture de la dernière copie
   if (!user && event !== 'SIGNED_OUT' && !navigator.onLine) { const s = readSnapshot(); if (s?.user) user = { id: s.user }; }
@@ -625,4 +837,5 @@ sb.auth.onAuthStateChange((event, session) => {
   // Hors du rappel : appeler Supabase depuis onAuthStateChange peut bloquer la session
   setTimeout(route, 0);
 });
+if (linkError) toast('Ce lien a expiré ou a déjà servi : demande-en un nouveau.', 10000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -11,7 +11,7 @@ export function supabase() {
   const headers = { apikey: key, 'Content-Type': 'application/json' };
   if (!key.startsWith('sb_')) headers.Authorization = `Bearer ${key}`;
   // Pas de corps de réponse dans l'erreur : il peut citer une ligne de la collection, et le journal est public
-  const fail = (what, status) => Object.assign(new Error(`Supabase, ${what} : ${status}`), { supabase: true });
+  const fail = (what, status) => Object.assign(new Error(`Supabase, ${what} : ${status}`), { supabase: true, status });
   return {
     async selectAll(path) {
       const rows = [];

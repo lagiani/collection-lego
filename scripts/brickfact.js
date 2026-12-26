@@ -2,6 +2,8 @@
 // C'est l'interface que Brickfact ouvre aux programmes, sans compte ni clé. Ne jamais lire les pages du site à la place.
 // Une requête à la fois, avec une pause ; en cas de 429, on attend la durée demandée par le serveur.
 
+import { median, OPP } from '../prix.js';
+
 const URL = process.env.BRICKFACT_MCP_URL || 'https://mcp.brickfact.com/mcp';
 const PAUSE = Number(process.env.BRICKFACT_PAUSE_MS ?? 500);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -77,11 +79,26 @@ export async function connect() {
     async details(setNumber) {
       const d = await tool('get_set_details', setNumber);
       return {
+        name: d.name ? String(d.name).slice(0, 200) : null,
         pieces: d.pieces ?? null,
         release_year: d.release_year ?? null,
         retirement: availability(d.retirement_status),
         rrp: d.currency === 'EUR' && d.rrp > 0 ? d.rrp : null,
         image_url: /^https:\/\/image-cdn\.brickfact\.com\//.test(d.image_url ?? '') ? d.image_url : null,
+      };
+    },
+    // Meilleur prix livré du jour en boutique, et prix habituel : médiane des 90 derniers jours, aujourd'hui exclu
+    async shop(setNumber) {
+      const d = await tool('assess_deal', setNumber, { days: 90 });
+      if (d.currency !== 'EUR') throw new Error('Brickfact : prix en boutique pas en euros');
+      const today = new Date().toISOString().slice(0, 10);
+      const past = (d.points ?? []).filter((p) => p.date < today && Number(p.value) > 0).map((p) => p.value);
+      const price = Number(d.current_total) > 0 ? Number(d.current_total) : null;
+      return {
+        shop_price: price,
+        shop_usual: past.length >= OPP.minDays ? median(past) : null,
+        shop_name: price && d.current_retailer ? String(d.current_retailer).slice(0, 80) : null,
+        shop_url: /^https:\/\/brickfact\.com\//.test(d.comparison_url ?? '') ? d.comparison_url : null,
       };
     },
   };
