@@ -4,7 +4,7 @@ import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies
 import { parseCSV, readRow, sameKey, toCSV, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -112,7 +112,7 @@ async function route() {
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
   document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (['item', 'modifier'].includes(name) ? 'catalogue' : ['assurance', 'motdepasse'].includes(name) ? 'donnees' : ['souhaits', 'opportunites', 'acompleter'].includes(name) ? '' : name)));
   const seq = ++routeSeq;
-  const view = { '': viewDashboard, catalogue: viewCatalogue, item: viewItem, ajouter: viewForm, modifier: viewForm, donnees: viewData, assurance: viewInsurance, souhaits: viewWishes, opportunites: viewOpportunities, acompleter: viewTodo, motdepasse: viewPassword }[name] ?? viewDashboard;
+  const view = { '': viewDashboard, catalogue: viewCatalogue, item: viewItem, ajouter: viewForm, modifier: viewForm, donnees: viewData, assurance: viewInsurance, souhaits: viewWishes, opportunites: viewOpportunities, acompleter: viewTodo, motdepasse: viewPassword, recherche: viewSearch }[name] ?? viewDashboard;
   try {
     // Chaque vue renvoie son affichage : une page lente n'écrase pas celle ouverte entre-temps
     const render = await view(arg);
@@ -254,9 +254,7 @@ async function viewDashboard() {
     const hits = (wishes ?? []).filter(wishHit).length, opps = Object.values(findOpportunities(items, wishes ?? [], deals ?? [])).flat(), nOpp = opps.length;
     const todo = items.filter((i) => missingOf(i).length).length, priced = [...items, ...(wishes ?? []), ...(deals ?? [])].some((x) => shopOf(x) != null);
     app.innerHTML = `
-      <input id="gq" type="search" placeholder="Rechercher un set : nom ou numéro" aria-label="Rechercher" autocomplete="off">
-      <div id="gres" hidden></div><div id="home">
-      <div class="muted small" style="margin-top:14px">Valeur estimée de la collection</div>
+      <div class="muted small">Valeur estimée de la collection</div>
       <div class="hero">${eur(total)}</div>
       <div class="muted small">${plural(items.length, 'set')} · ${plural(units, 'exemplaire')}${missing ? ` · ${missing} sans cote` : ''}</div>
       <div class="tiles" style="margin-top:14px">
@@ -280,8 +278,7 @@ async function viewDashboard() {
     .map(([k, label, val, cls]) => `<button class="tile" type="button" data-tile="${k}" aria-pressed="false" aria-controls="movebody"><div class="label">${label}</div><div class="val ${cls}">${val}</div></button>`).join('')}</div>
       <div id="movebody"></div>
       <details class="howto small muted"><summary>ⓘ D'où viennent les valeurs ?</summary><p>Sets scellés : estimation de marché Brickfact en euros, à l'unité, relevée chaque matin. Sets ouverts : valeur que tu saisis à la main, car Brickfact ne cote que le scellé. Ce sont des estimations, pas des prix de vente garantis ; frais de vente et port ne sont pas déduits.</p></details>
-      <p class="lastrun small" id="lastrun">Dernier relevé des prix : …</p></div>`;
-    bindSearch(all, wishes ?? []);
+      <p class="lastrun small" id="lastrun">Dernier relevé des prix : …</p>`;
     drawSignals(items, total);
     const drawDonut = () => donutChart($('donut'), groupValues(items, SPLITS[pick.split]));
     drawDonut();
@@ -305,28 +302,31 @@ async function viewDashboard() {
   };
 }
 
-// Recherche de l'accueil : collection, ventes et souhaits ; un numéro inconnu peut être ajouté directement
+// Recherche (loupe de l'en-tête) : collection, ventes et souhaits ; un numéro inconnu peut être ajouté directement
 let searchQ = '';
 const matches = (text, q) => { const t = fold(text); return fold(q).split(/\s+/).filter(Boolean).every((w) => t.includes(w)); };
-function bindSearch(all, wishes) {
-  const input = $('gq');
-  input.value = searchQ;
-  const draw = () => {
-    searchQ = input.value;
-    const q = searchQ.trim();
-    $('gres').hidden = !q; $('home').hidden = !!q;
-    if (!q) return;
-    const found = all.filter((i) => matches(`${i.set_number} ${i.name} ${i.theme}`, q)).sort((a, b) => isSold(a) - isSold(b) || (valueOf(b) ?? 0) - (valueOf(a) ?? 0));
-    const wished = wishes.filter((w) => matches(`${w.set_number} ${w.name}`, q));
-    const isNew = /^\d{3,9}$/.test(q) && ![...all, ...wishes].some((x) => x.set_number === q);
-    $('gres').innerHTML = `${found.length ? `<h2>Ma collection <span class="muted small">${found.length}</span></h2>${itemList(found.slice(0, 30))}${found.length > 30 ? '<p class="muted small">Les 30 premiers : précise ta recherche.</p>' : ''}` : ''}
-      ${wished.length ? `<h2>Mes souhaits <span class="muted small">${wished.length}</span></h2><ul class="list">${wished.map((w) => `<li><a href="#/souhaits">${thumb(w)}<span><span class="name">${esc(wishName(w))}</span><br><span class="sub">${esc(w.set_number)}</span></span><span class="price">${shopOf(w) == null ? '<span class="muted">sans prix</span>' : eur(shopOf(w))}</span></a></li>`).join('')}</ul>` : ''}
-      ${found.length || wished.length ? '' : '<p class="muted">Rien dans ta collection ni dans tes souhaits.</p>'}
-      ${isNew ? `<div class="actions"><a class="btn" href="#/souhaits" data-new>Ajouter ${esc(q)} à mes souhaits</a><a class="btn" href="#/ajouter" data-new>Ajouter ${esc(q)} à ma collection</a></div>` : ''}`;
+async function viewSearch() {
+  const [all, wishes] = await Promise.all([loadItems(), loadWishes().then((w) => w ?? []).catch(() => [])]);
+  return () => {
+    app.innerHTML = `<h2>Rechercher</h2><input id="gq" type="search" placeholder="Nom, thème ou numéro (ex. Batcave, 75192)" aria-label="Rechercher" autocomplete="off" value="${esc(searchQ)}"><div id="gres"></div>`;
+    const input = $('gq');
+    const draw = () => {
+      searchQ = input.value;
+      const q = searchQ.trim();
+      if (!q) { $('gres').innerHTML = '<p class="muted small">Cherche dans ta collection, tes ventes et tes souhaits. Un numéro que tu n\'as pas peut être ajouté directement.</p>'; return; }
+      const found = all.filter((i) => matches(`${i.set_number} ${i.name} ${i.theme}`, q)).sort((a, b) => isSold(a) - isSold(b) || (valueOf(b) ?? 0) - (valueOf(a) ?? 0));
+      const wished = wishes.filter((w) => matches(`${w.set_number} ${w.name}`, q));
+      const isNew = /^\d{3,9}$/.test(q) && ![...all, ...wishes].some((x) => x.set_number === q);
+      $('gres').innerHTML = `${found.length ? `<h2>Ma collection <span class="muted small">${found.length}</span></h2>${itemList(found.slice(0, 30))}${found.length > 30 ? '<p class="muted small">Les 30 premiers : précise ta recherche.</p>' : ''}` : ''}
+        ${wished.length ? `<h2>Mes souhaits <span class="muted small">${wished.length}</span></h2><ul class="list">${wished.map((w) => `<li><a href="#/souhaits">${thumb(w)}<span><span class="name">${esc(wishName(w))}</span><br><span class="sub">${esc(w.set_number)}</span></span><span class="price">${shopOf(w) == null ? '<span class="muted">sans prix</span>' : eur(shopOf(w))}</span></a></li>`).join('')}</ul>` : ''}
+        ${found.length || wished.length ? '' : '<p class="muted">Rien dans ta collection ni dans tes souhaits.</p>'}
+        ${isNew ? `<div class="actions"><a class="btn" href="#/souhaits" data-new>Ajouter ${esc(q)} à mes souhaits</a><a class="btn" href="#/ajouter" data-new>Ajouter ${esc(q)} à ma collection</a></div>` : ''}`;
+    };
+    $('gres').addEventListener('click', (e) => { if (e.target.closest('[data-new]')) { draft = searchQ.trim(); searchQ = ''; } });
+    input.addEventListener('input', draw);
+    draw();
+    input.focus();
   };
-  $('gres').addEventListener('click', (e) => { if (e.target.closest('[data-new]')) { draft = searchQ.trim(); searchQ = ''; } });
-  input.addEventListener('input', draw);
-  draw();
 }
 let draft = null;
 const takeDraft = () => { const d = draft; draft = null; return d; };
@@ -876,7 +876,7 @@ sb.auth.onAuthStateChange((event, session) => {
   if (!user && event !== 'SIGNED_OUT' && !navigator.onLine) { const s = readSnapshot(); if (s?.user) user = { id: s.user }; }
   if (before === user?.id && event !== 'INITIAL_SESSION') return;
   invalidate();
-  for (const id of ['nav', 'logout', 'discret']) $(id).hidden = !user;
+  for (const id of ['nav', 'logout', 'discret', 'searchbtn']) $(id).hidden = !user;
   // Hors du rappel : appeler Supabase depuis onAuthStateChange peut bloquer la session
   setTimeout(route, 0);
 });

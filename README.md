@@ -2,7 +2,8 @@
 
 Application web, installable sur téléphone, pour suivre la valeur d'une collection de sets LEGO neufs et scellés, avec quelques sets ouverts. Bâtie sur le modèle de [collection-pokemon](https://github.com/lagiani/collection-pokemon) : GitHub Pages, Supabase, relevé quotidien par GitHub Actions.
 
-- **Accueil** : recherche, valeur totale, plus-value, courbe, hausses et baisses, répartition.
+- **Recherche** : loupe de l'en-tête, sur toutes les pages.
+- **Accueil** : valeur totale, plus-value, courbe, hausses et baisses, répartition.
 - **Catalogue** : recherche, filtres, tri ; fiche avec historique de la cote.
 - **Souhaits** avec prix cible, **opportunités** (prix en boutique livré au moins 15 % sous sa médiane de 90 jours, sans dépasser le prix conseillé ni la cote), **variations** de plus de 15 % en 7 jours, **marché 30 jours**, fiches **à compléter**.
 - **Ventes** totales ou partielles, valeurs manuelles, mode discret, consultation hors ligne.
