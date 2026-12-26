@@ -4,7 +4,7 @@ import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies
 import { parseCSV, readRow, sameKey, toCSV, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 3;
+const APP_VERSION = 4;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -98,9 +98,9 @@ let routeSeq = 0;
 async function route() {
   if (!user) return viewLogin();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
-  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (['item', 'modifier'].includes(name) ? 'catalogue' : name)));
+  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (['item', 'modifier'].includes(name) ? 'catalogue' : name === 'assurance' ? 'donnees' : name)));
   const seq = ++routeSeq;
-  const view = { '': viewDashboard, catalogue: viewCatalogue, item: viewItem, ajouter: viewForm, modifier: viewForm, donnees: viewData }[name] ?? viewDashboard;
+  const view = { '': viewDashboard, catalogue: viewCatalogue, item: viewItem, ajouter: viewForm, modifier: viewForm, donnees: viewData, assurance: viewInsurance }[name] ?? viewDashboard;
   try {
     // Chaque vue renvoie son affichage : une page lente n'écrase pas celle ouverte entre-temps
     const render = await view(arg);
@@ -199,7 +199,8 @@ async function viewDashboard() {
   const known = items.filter((i) => gainOf(i)), gain = sum(known, (i) => gainOf(i).eur), cost = sum(known, costOf);
   const gifts = items.filter(isGift), missing = items.filter((i) => !i.current).length;
   const realized = sold.filter((i) => gainOf(i));
-  const top = items.filter((i) => i.current).sort((a, b) => valueOf(b) - valueOf(a)).slice(0, 5);
+  // Classé sur la valeur d'un seul exemplaire : posséder un set en double ne le fait pas monter
+  const top = items.filter((i) => i.current).sort((a, b) => b.current.value - a.current.value).slice(0, 5);
 
   return () => {
     if (!all.length) {
@@ -220,7 +221,7 @@ async function viewDashboard() {
       <h2>Évolution de la valeur</h2>${seg('ranges', Object.keys(RANGES), pick.range)}
       <div class="card"><div class="chart" id="chart"><p class="muted small">Chargement…</p></div></div>
       <details class="card fold section" id="sec-moves"${pick.open.moves ? ' open' : ''}><summary><strong>Ce qui bouge</strong><span class="muted small" id="movesum"></span></summary>${seg('moves', Object.keys(MOVES), pick.moves)}<div id="movebody"><p class="muted small">Chargement…</p></div></details>
-      <details class="card fold section" id="sec-top"${pick.open.top ? ' open' : ''}><summary><strong>Top 5</strong><span class="muted small">${eur0(sum(top, valueOf))}</span></summary>${itemList(top)}</details>
+      <details class="card fold section" id="sec-top"${pick.open.top ? ' open' : ''}><summary><strong>Top 5</strong><span class="muted small">par exemplaire</span></summary>${itemList(top, (i) => eur(i.current.value))}</details>
       <p class="lastrun small" id="lastrun">Cotes : estimation Brickfact en euros pour les sets scellés, valeur saisie à la main pour les sets ouverts. Ce n'est pas un prix de vente garanti.</p>`;
     const drawDonut = () => donutChart($('donut'), groupValues(items, SPLITS[pick.split]));
     drawDonut();
@@ -456,7 +457,7 @@ async function viewData() {
     app.innerHTML = `
       <section class="card stack"><h2>Importer un CSV</h2><p class="muted small">Le fichier est lu dans ton navigateur et va directement dans ta base privée. Un achat déjà présent (même set, même date, même prix) est ignoré.</p>
         <input type="file" id="csv" accept=".csv,text/csv" aria-label="Fichier CSV"><div id="preview"></div></section>
-      <section class="card stack" style="margin-top:14px"><h2>Exporter</h2><button class="secondary" id="xcsv">Exporter en CSV</button><button class="secondary" id="xjson">Sauvegarde complète (JSON)</button><p class="muted small">Ces fichiers contiennent tes prix d'achat : ne les mets pas dans le dépôt GitHub.</p></section>
+      <section class="card stack" style="margin-top:14px"><h2>Exporter</h2><a class="btn" href="#/assurance">Inventaire pour l'assurance (PDF)</a><button class="secondary" id="xcsv">Exporter en CSV</button><button class="secondary" id="xjson">Sauvegarde complète (JSON)</button><p class="muted small">Ces fichiers contiennent tes prix d'achat : ne les mets pas dans le dépôt GitHub.</p></section>
       <section class="card stack" style="margin-top:14px"><h2>Restaurer une sauvegarde</h2><p class="muted small">Fichier .json, .pkbk ou .zip téléchargé depuis GitHub. Rien n'est écrasé : seul ce qui manque est ajouté.</p>
         <form id="restore" class="stack"><input type="file" id="bfile" accept=".json,.pkbk,.zip" aria-label="Sauvegarde" required><div><label for="bpw">Mot de passe (fichier chiffré)</label><input id="bpw" type="password" autocomplete="off"></div><button class="secondary">Restaurer</button></form><pre class="log muted" id="blog"></pre></section>
       <p class="muted small center">Version ${APP_VERSION} · ${plural(items.length, 'ligne')}<br>LEGO® est une marque du groupe LEGO, qui n'est pas lié à cette application.</p>`;
@@ -498,6 +499,69 @@ async function viewData() {
         await insertAll('price_history', b.history.map(({ id, user_id, ...r }) => r), { onConflict: 'item_id,date,source', ignoreDuplicates: true }, log);
         invalidate(); toast('Sauvegarde restaurée.'); go('#/');
       });
+    });
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Inventaire pour l'assurance : page imprimable (Imprimer → Enregistrer en PDF), sets non vendus,
+// classés par thème puis par valeur. Montants toujours affichés, même en mode discret.
+// ---------------------------------------------------------------------------
+async function viewInsurance() {
+  const items = (await loadItems()).filter((i) => !isSold(i));
+  return () => {
+    const withImages = localStorage.getItem('lego-assur-img') !== '0', owner = localStorage.getItem('lego-assur-titulaire') ?? '';
+    const price = (n) => (n == null ? '—' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }));
+    const sum = (list, f) => round2(list.reduce((t, i) => t + (f(i) ?? 0), 0)), units = (list) => sum(list, (i) => i.quantity);
+    const unvalued = items.filter((i) => !i.current), unknown = items.filter((i) => costOf(i) == null), opened = items.filter((i) => i.opened);
+    const lastDate = items.map((i) => i.current?.date ?? '').sort().at(-1);
+    const themes = [...items.reduce((m, i) => { const k = i.theme || 'Sans thème'; return m.set(k, [...(m.get(k) ?? []), i]); }, new Map())].sort((a, b) => sum(b[1], valueOf) - sum(a[1], valueOf));
+    const detail = (i) => [`n° ${i.set_number}`, i.opened ? 'ouvert' : 'neuf, scellé', i.pieces ? `${i.pieces.toLocaleString('fr-FR')} pièces` : '', i.release_year ? `sorti en ${i.release_year}` : ''].filter(Boolean).join(' · ');
+    const bought = (i) => [i.purchase_date && frDate(i.purchase_date), isGift(i) ? 'cadeau' : i.purchase_price != null && `${price(i.purchase_price)} l'unité`].filter(Boolean).join('<br>') || '—';
+    app.innerHTML = `
+      <div class="noprint stack">
+        <p><a href="#/donnees">← Données</a></p>
+        <p class="small muted">Touche le bouton, puis choisis « Enregistrer au format PDF » comme imprimante. Les montants s'affichent même en mode discret.</p>
+        <div><label for="as-owner">Titulaire (imprimé en tête, gardé sur cet appareil seulement)</label><input id="as-owner" value="${esc(owner)}" placeholder="Prénom Nom" autocomplete="name"></div>
+        <label class="check"><input type="checkbox" id="as-img"${withImages ? ' checked' : ''}><span>Avec les images</span></label>
+        <button class="primary" id="as-print">Imprimer / Enregistrer en PDF</button>
+      </div>
+      <article class="assurdoc">
+        <h1>Inventaire de collection LEGO</h1>
+        <p>Établi le ${frDate(localDate())}<span id="as-name"></span></p>
+        <table class="assur sum"><tbody>
+          <tr><td>Exemplaires</td><td class="num">${units(items)} (${plural(items.length, 'ligne')})</td></tr>
+          <tr><td>Valeur estimée totale</td><td class="num"><strong>${price(sum(items, valueOf))}</strong></td></tr>
+          <tr><td>Coût d'achat connu, frais compris</td><td class="num">${price(sum(items, costOf))}</td></tr>
+          ${opened.length ? `<tr><td>Dont exemplaires ouverts</td><td class="num">${units(opened)}</td></tr>` : ''}
+          ${unknown.length ? `<tr><td>Exemplaires sans prix d'achat connu</td><td class="num">${units(unknown)}</td></tr>` : ''}
+          ${unvalued.length ? `<tr><td>Exemplaires sans valeur estimée (comptés 0 €)</td><td class="num">${units(unvalued)}</td></tr>` : ''}
+        </tbody></table>
+        ${themes.map(([theme, list]) => `<h2>${esc(theme)} : ${plural(units(list), 'exemplaire')}, ${price(sum(list, valueOf))}</h2>
+        <table class="assur"><thead><tr>${withImages ? '<th></th>' : ''}<th>Désignation</th><th class="num">Qté</th><th>Achat</th><th class="num">Valeur unitaire</th><th class="num">Valeur totale</th></tr></thead>
+        <tbody>${list.sort((a, b) => (valueOf(b) ?? -1) - (valueOf(a) ?? -1)).map((i) => `<tr>
+          ${withImages ? `<td>${i.image_url ? `<img referrerpolicy="no-referrer" alt="" src="${esc(i.image_url)}">` : ''}</td>` : ''}
+          <td><strong>${esc(i.name)}</strong><br><span class="small">${esc(detail(i))}</span></td><td class="num">${i.quantity}</td><td class="small">${bought(i)}</td>
+          <td class="num">${price(i.current?.value)}</td><td class="num"><strong>${price(valueOf(i))}</strong></td></tr>`).join('')}</tbody></table>`).join('')}
+        <p class="small">Valeurs estimées${lastDate ? `, dernière cote du ${frDate(lastDate)}` : ''} : estimation de marché Brickfact pour les sets neufs et scellés, valeur saisie à la main pour les sets ouverts. Ce sont des estimations, pas une expertise.</p>
+      </article>`;
+    const showOwner = () => { const v = $('as-owner').value.trim(); $('as-name').textContent = v ? ` · Titulaire : ${v}` : ''; localStorage.setItem('lego-assur-titulaire', v); };
+    showOwner();
+    $('as-owner').addEventListener('input', showOwner);
+    $('as-img').addEventListener('change', (e) => { localStorage.setItem('lego-assur-img', e.target.checked ? '1' : '0'); route(); });
+    $('as-print').addEventListener('click', async (e) => {
+      const button = e.target, label = button.textContent, title = document.title;
+      button.disabled = true;
+      button.textContent = 'Chargement des images…';
+      // Images chargées avant l'impression, sinon elles manqueraient dans le PDF ; 15 s au plus
+      const images = [...app.querySelectorAll('.assurdoc img')].map((img) => img.decode().catch(() => img.remove()));
+      await Promise.race([Promise.all(images), new Promise((done) => setTimeout(done, 15000))]);
+      button.disabled = false;
+      button.textContent = label;
+      // Le titre de la page devient le nom proposé pour le PDF
+      document.title = `inventaire-lego-${localDate()}`;
+      window.print();
+      document.title = title;
     });
   };
 }

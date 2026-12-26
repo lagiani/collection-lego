@@ -15,3 +15,6 @@ a.btn { display: block; text-align: center; text-decoration: none; font-weight: 
 /* Rubriques repliables de l'accueil */
 .section { margin-top: 14px; }
 .section .card { padding: 10px; background: var(--bg); }
+/* Inventaire pour l'assurance : lisible sur téléphone, tableau complet à l'impression */
+@media screen and (max-width: 560px) { .assurdoc { overflow-x: auto; } table.assur:not(.sum) { min-width: 520px; } }
+@media print { a { color: inherit; } #toast { display: none !important; } table.assur { font-size: 11px; } .assurdoc h2 { break-after: avoid; } table.assur img { print-color-adjust: exact; } }
