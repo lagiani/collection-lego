@@ -1,6 +1,6 @@
 {
-  "name": "Ma collection LEGO",
-  "short_name": "LEGO",
+  "name": "Collection Lego",
+  "short_name": "Collection Lego",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
