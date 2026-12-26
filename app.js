@@ -1,10 +1,10 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { lineChart, donutChart } from './chart.js';
 import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies, ALERT, isAlert, OPP, opportunity, shopOf } from './prix.js';
-import { parseCSV, readRow, sameKey, toCSV, num } from './csv.js';
+import { CSV_COLUMNS, parseCSV, decodeText, readRow, sameKey, toCSV, templateCSV, missingCSV, readPurchases, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 13;
+const APP_VERSION = 14;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -703,23 +703,60 @@ async function insertAll(table, rows, options, log) {
   }
 }
 
+// Rubriques repliées ; celles qu'on ouvre le restent tant que l'application n'est pas rechargée
+const dataOpen = new Set();
+const sec = (key, title, body) => `<details class="datasec" data-sec="${key}"${dataOpen.has(key) ? ' open' : ''}><summary>${title}</summary>${body}</details>`;
 async function viewData() {
-  const items = await loadItems();
+  if (!(await loadItems()).length) dataOpen.add('import');
   return () => {
     app.innerHTML = `
-      <section class="card stack"><h2>Importer un CSV</h2><p class="muted small">Le fichier est lu dans ton navigateur et va directement dans ta base privée. Un achat déjà présent (même set, même date, même prix) est ignoré.</p>
-        <input type="file" id="csv" accept=".csv,text/csv" aria-label="Fichier CSV"><div id="preview"></div></section>
-      <section class="card stack" style="margin-top:14px"><h2>Exporter</h2><a class="btn" href="#/assurance">Inventaire pour l'assurance (PDF)</a><button class="secondary" id="xcsv">Exporter en CSV</button><button class="secondary" id="xjson">Sauvegarde complète (JSON)</button><p class="muted small">Ces fichiers contiennent tes prix d'achat : ne les mets pas dans le dépôt GitHub.</p></section>
-      <section class="card stack" style="margin-top:14px"><h2>Restaurer une sauvegarde</h2><p class="muted small">Fichier .json, .pkbk ou .zip téléchargé depuis GitHub. Rien n'est écrasé : seul ce qui manque est ajouté.</p>
-        <form id="restore" class="stack"><input type="file" id="bfile" accept=".json,.pkbk,.zip" aria-label="Sauvegarde" required><div><label for="bpw">Mot de passe (fichier chiffré)</label><input id="bpw" type="password" autocomplete="off"></div><button class="secondary">Restaurer</button></form><pre class="log muted" id="blog"></pre></section>
+      ${sec('import', 'Importer une liste', `<div class="card stack"><p class="small">Fichier CSV (séparateur « ; » ou « , ») avec une ligne d'en-tête. Colonnes reconnues :</p><p class="small muted">${CSV_COLUMNS.join(' ; ')}</p>
+        <p class="small muted">« numero » et « nom » sont obligatoires. « etat » : Scellé ou Ouvert. « paye_unite_eur » : 0 pour un cadeau, vide si inconnu. Un achat déjà présent (même set, même date, même prix) est ignoré.</p>
+        <input type="file" id="csv" accept=".csv,text/csv,text/plain" aria-label="Fichier CSV"><div id="preview"></div></div>`)}
+      ${sec('manquants', 'Prix d\'achat manquants', `<div class="card stack"><p class="small">1. Télécharge la liste des sets sans prix d'achat, et ouvre-la dans Excel (ou imprime-la).<br>
+        2. Remplis la colonne « prix_achat_unitaire » (0 pour un cadeau), et si tu les as « date_achat » (JJ/MM/AAAA) et « frais ». Ne touche pas à la colonne « id ».<br>
+        3. Enregistre en CSV, puis renvoie le fichier ici : seuls les prix remplis sont enregistrés.</p>
+        <button class="secondary" id="xmissing">Liste des sets sans prix d'achat (Excel, CSV)</button>
+        <div><label for="ppfile">Renvoyer la liste complétée</label><input type="file" id="ppfile" accept=".csv,text/csv,text/plain"></div><div id="pplog" class="small"></div></div>`)}
+      ${sec('export', 'Exporter', `<div class="stack"><button class="secondary" id="xassur">Inventaire pour l'assurance (PDF)</button><button class="secondary" id="xcsv">Catalogue avec valeurs actuelles (CSV)</button><button class="secondary" id="xjson">Sauvegarde complète avec l'historique (JSON)</button><button class="secondary" id="xtpl">Modèle d'import vide (CSV)</button>
+        <p class="muted small">Ces fichiers contiennent tes prix d'achat : ne les mets pas dans le dépôt GitHub.</p></div>`)}
+      ${sec('restaurer', 'Restaurer une sauvegarde', `<form id="restore" class="card stack"><p class="small muted">Fichier de sauvegarde automatique (.zip téléchargé depuis GitHub, ou .pkbk), ou sauvegarde JSON exportée ci-dessus. Ce qui manque est recréé ; ce qui existe déjà n'est pas modifié.</p>
+        <input type="file" id="bfile" accept=".json,.pkbk,.zip" aria-label="Sauvegarde" required><div><label for="bpw">Mot de passe (sauvegarde automatique)</label><input id="bpw" type="password" autocomplete="off"></div><button class="secondary">Restaurer</button><pre class="log muted" id="blog"></pre></form>`)}
       <div class="center" style="margin-top:28px"><p class="muted small">Connecté : ${user.email ? esc(user.email) : 'hors ligne'}</p><p class="small"><a href="#/motdepasse">Changer mon mot de passe</a></p>
       <p class="muted small">Version de l'appli : ${APP_VERSION}</p></div>`;
+    app.querySelectorAll('.datasec').forEach((d) => d.addEventListener('toggle', () => (d.open ? dataOpen.add(d.dataset.sec) : dataOpen.delete(d.dataset.sec))));
+    $('xassur').addEventListener('click', () => go('#/assurance'));
+    $('xtpl').addEventListener('click', () => download('modele-import-lego.csv', templateCSV(), 'text/csv;charset=utf-8'));
+    $('xmissing').addEventListener('click', async () => {
+      const list = (await loadItems()).filter((i) => !isSold(i) && i.purchase_price == null).sort((a, b) => (b.current?.value ?? 0) - (a.current?.value ?? 0));
+      if (!list.length) return toast('Tous tes sets ont un prix d\'achat.');
+      download(`prix-achat-a-completer-${localDate()}.csv`, missingCSV(list), 'text/csv;charset=utf-8');
+      toast(`${plural(list.length, 'set')} sans prix d'achat.`);
+    });
+    $('ppfile').addEventListener('change', async (e) => {
+      const file = e.target.files[0], log = $('pplog');
+      if (!file) return;
+      const { updates, errors } = readPurchases(parseCSV(decodeText(await file.arrayBuffer())), await loadItems());
+      e.target.value = '';
+      const wrong = () => (errors.length ? `<div class="notice">${errors.slice(0, 20).map(esc).join('<br>')}</div>` : '');
+      if (!updates.length) { log.innerHTML = `<p>Aucun prix à enregistrer dans ce fichier.</p>${wrong()}`; return; }
+      if (!confirm(`Enregistrer le prix d'achat de ${plural(updates.length, 'set')} ?${errors.length ? `\n${plural(errors.length, 'ligne')} en erreur, ignorée${errors.length > 1 ? 's' : ''}.` : ''}`)) return;
+      busy(e.target, async () => {
+        let ok = 0;
+        for (const { item, patch } of updates) {
+          log.textContent = `Enregistrement ${ok + 1}/${updates.length}…`;
+          try { check(await sb.from('items').update(patch).eq('id', item.id)); ok++; } catch (err) { errors.push(`${item.name} : ${err.message}`); }
+        }
+        invalidate();
+        log.innerHTML = `<p class="up">Prix d'achat enregistré pour ${plural(ok, 'set')}.</p>${wrong()}`;
+      });
+    });
     $('csv').addEventListener('change', async () => {
       const file = $('csv').files[0];
       if (!file) return;
       const errors = [], rows = [], seen = new Set((await loadItems()).map(sameKey));
       let dup = 0;
-      for (const r of parseCSV(await file.text())) {
+      for (const r of parseCSV(decodeText(await file.arrayBuffer()))) {
         try { const x = readRow(r), k = sameKey(x.item); if (seen.has(k)) dup++; else { seen.add(k); rows.push(x); } } catch (e) { errors.push(e.message); }
       }
       const total = (f) => eur(rows.reduce((s, x) => s + x.item.quantity * (f(x) ?? 0), 0));
@@ -737,10 +774,10 @@ async function viewData() {
         invalidate(); toast(`${plural(rows.length, 'set')} importé${rows.length > 1 ? 's' : ''}.`); go('#/');
       }));
     });
-    $('xcsv').addEventListener('click', () => download(`collection-lego-${localDate()}.csv`, toCSV(items), 'text/csv;charset=utf-8'));
+    $('xcsv').addEventListener('click', async () => download(`collection-lego-${localDate()}.csv`, toCSV(await loadItems()), 'text/csv;charset=utf-8'));
     $('xjson').addEventListener('click', (e) => busy(e.target, async () => {
       const history = await selectAll(() => sb.from('price_history').select('*').order('id')), wishes = (await loadWishes()) ?? [];
-      download(`collection-lego-${localDate()}.json`, JSON.stringify({ app: 'collection-lego', exported_at: new Date().toISOString(), items: items.map(({ current, ...i }) => i), history, wishes }), 'application/json');
+      download(`collection-lego-${localDate()}.json`, JSON.stringify({ app: 'collection-lego', exported_at: new Date().toISOString(), items: (await loadItems()).map(({ current, ...i }) => i), history, wishes }), 'application/json');
     }));
     $('restore').addEventListener('submit', (e) => {
       e.preventDefault();

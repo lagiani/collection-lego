@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mergePoints, valueAt, movesAt, costOf, proceedsOf, opportunity, median, isAlert, discount } from '../prix.js';
-import { parseCSV, readRow, sameKey, toCSV } from '../csv.js';
+import { parseCSV, readRow, sameKey, toCSV, toDate, decodeText, missingCSV, readPurchases } from '../csv.js';
 import { encrypt, decrypt } from '../scripts/backup.js';
 import { availability } from '../scripts/brickfact.js';
 
@@ -121,4 +121,25 @@ test('remise sur le prix conseillé', () => {
   assert.equal(discount({ rrp: 100, total_price: 80 }).toFixed(2), '0.20');
   assert.equal(discount({ rrp: null, total_price: 80 }), null);
   assert.equal(discount({ rrp: 100, total_price: null }), null);
+});
+
+test('prix d\'achat manquants : aller-retour par Excel', () => {
+  const items = [{ id: 'a', set_number: '123', name: 'Été ; 1', quantity: 2, current: { value: 12.5 } }, { id: 'b', set_number: '456', name: 'B', quantity: 1 }, { id: 'c', set_number: '789', name: 'C', quantity: 1 }];
+  const rows = parseCSV(missingCSV(items));
+  assert.equal(rows[0].valeur_unitaire, '12,5');
+  Object.assign(rows[0], { prix_achat_unitaire: '1 049,90 €', date_achat: '5/3/2025', frais: '4,5' });
+  Object.assign(rows[2], { prix_achat_unitaire: 'dix' });
+  const { updates, errors } = readPurchases([...rows, { id: 'zzz', prix_achat_unitaire: '3' }], items);
+  assert.deepEqual(updates.map((u) => [u.item.id, u.patch]), [['a', { purchase_price: 1049.9, purchase_date: '2025-03-05', purchase_fees: 4.5 }]]);
+  assert.equal(errors.length, 2);
+  assert.equal(readPurchases([{ id: 'b', prix_achat_unitaire: '0', date_achat: '31/02/2025' }], items).errors.length, 1);
+  assert.deepEqual(readPurchases([{ id: 'b', prix_achat_unitaire: '0' }], items).updates[0].patch, { purchase_price: 0 });
+});
+
+test('fichier enregistré par Excel : dates françaises et accents Windows', () => {
+  assert.equal(toDate('26/12/2026'), '2026-12-26');
+  assert.equal(toDate(''), null);
+  assert.equal(toDate('32/01/2026'), undefined);
+  assert.equal(decodeText(new Uint8Array([0xc9, 0x74, 0xe9])), 'Été');
+  assert.equal(decodeText(new TextEncoder().encode('Été')), 'Été');
 });

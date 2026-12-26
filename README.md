@@ -7,7 +7,7 @@ Application web, installable sur téléphone, pour suivre la valeur d'une collec
 - **Catalogue** : recherche, filtres, tri ; fiche avec historique de la cote.
 - **Souhaits** avec prix cible, **opportunités** (prix en boutique livré au moins 15 % sous sa médiane de 90 jours, sans dépasser le prix conseillé ni la cote), **variations** de plus de 15 % en 7 jours, **marché 30 jours**, fiches **à compléter**.
 - **Ventes** totales ou partielles, valeurs manuelles, mode discret, consultation hors ligne.
-- **Données** : inventaire PDF pour l'assurance, import et export CSV, sauvegarde JSON, restauration.
+- **Données** : prix d'achat manquants à compléter dans Excel, inventaire PDF pour l'assurance, import et export CSV, sauvegarde JSON, restauration.
 
 ## Données privées
 La collection et les prix d'achat sont **uniquement dans Supabase**. Ne mets jamais le CSV ni une sauvegarde JSON dans ce dépôt (`.gitignore` les bloque). Le journal du relevé, visible par tous, ne contient que des nombres de sets.
