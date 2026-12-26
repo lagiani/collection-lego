@@ -4,7 +4,7 @@ import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies
 import { CSV_COLUMNS, parseCSV, decodeText, readRow, sameKey, toCSV, templateCSV, missingCSV, readPurchases, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 14;
+const APP_VERSION = 15;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -538,6 +538,8 @@ const SORTS = {
   'Valeur': (a, b) => (valueOf(b) ?? -1) - (valueOf(a) ?? -1),
   'Plus-value (€)': (a, b) => (gainOf(b)?.eur ?? -Infinity) - (gainOf(a)?.eur ?? -Infinity),
   'Plus-value (%)': (a, b) => (gainOf(b)?.pct ?? -Infinity) - (gainOf(a)?.pct ?? -Infinity),
+  'Moins-value (€)': (a, b) => (gainOf(a)?.eur ?? Infinity) - (gainOf(b)?.eur ?? Infinity),
+  'Moins-value (%)': (a, b) => (gainOf(a)?.pct ?? Infinity) - (gainOf(b)?.pct ?? Infinity),
   'Achat récent': (a, b) => (b.purchase_date ?? '').localeCompare(a.purchase_date ?? ''),
   'Nom': (a, b) => a.name.localeCompare(b.name, 'fr'),
   'Numéro': (a, b) => Number(a.set_number) - Number(b.set_number),
@@ -561,7 +563,8 @@ async function viewCatalogue() {
     const draw = () => {
       const words = fold(filters.q).split(/\s+/).filter(Boolean);
       const list = all.filter((i) => STATES[filters.state](i) && (!filters.theme || i.theme === filters.theme) && words.every((w) => fold(`${i.set_number} ${i.name} ${i.theme}`).includes(w))).sort(SORTS[filters.sort]);
-      $('count').textContent = `${plural(list.length, 'set')} · ${eur(list.reduce((s, i) => s + ((isSold(i) ? proceedsOf(i) : valueOf(i)) ?? 0), 0))}`;
+      const gains = list.map((i) => gainOf(i)?.eur ?? 0), add = (f) => round2(gains.filter(f).reduce((s, n) => s + n, 0)), up = add((n) => n > 0), down = add((n) => n < 0);
+      $('count').innerHTML = `${plural(list.length, 'set')} · ${eur(list.reduce((s, i) => s + ((isSold(i) ? proceedsOf(i) : valueOf(i)) ?? 0), 0))}${up || down ? `<br>Plus-values <span class="up">${signed(up, eur0)}</span> · Moins-values <span class="down">−${eur0(-down)}</span>` : ''}`;
       $('results').innerHTML = list.length ? itemGrid(list) : '<p class="muted">Aucun set ne correspond.</p>';
     };
     for (const k of ['q', 'theme', 'state', 'sort']) $(k).addEventListener('input', () => { filters[k] = $(k).value; draw(); });
