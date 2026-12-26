@@ -38,7 +38,7 @@ La collection et les prix d'achat sont **uniquement dans Supabase**. Ne mets jam
 - Une ligne n'est enregistrée que si la cote change. Chaque relevé relit 30 jours, donc rattrape une panne plus courte.
 - **Set ouvert** (case dans « Modifier », ou état `Ouvert` dans le CSV) : la cote Brickfact est ignorée, seule la valeur saisie à la main compte.
 - Une valeur manuelle l'emporte sur la cote du même jour ; la prochaine cote qui change reprend la main.
-- Prix en boutique (`assess_deal`) : relevés seulement pour les sets possédés et souhaités, jamais pour tout le catalogue Brickfact. Un échec sur ces prix ne fait pas échouer le relevé.
+- Prix en boutique (`assess_deal`) : relevés pour les sets possédés et souhaités, et pour les sets les plus remisés des thèmes surveillés (`THEMES` dans `scripts/update-prices.js`), jamais pour tout le catalogue Brickfact. Un échec sur ces prix ne fait pas échouer le relevé.
 - Le relevé échoue, et GitHub prévient, si moins de 80 % des sets sont cotés.
 - Changer de source : remplacer `scripts/brickfact.js`.
 

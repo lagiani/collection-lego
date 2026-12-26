@@ -1,8 +1,11 @@
 // Relevé quotidien des cotes Brickfact, lancé par GitHub Actions (.github/workflows/prix.yml).
 // Le journal d'un dépôt public est lisible par tous : n'y écrire que des nombres de sets, jamais un nom, un numéro ou un prix.
-import { mergePoints, shiftDate } from '../prix.js';
+import { mergePoints, opportunity, shiftDate } from '../prix.js';
 import { connect, QuotaError } from './brickfact.js';
 import { supabase } from './supabase.js';
+
+// Thèmes surveillés pour les décotes hors collection : nom affiché, identifiants Brickfact (outil list_themes)
+const THEMES = { 'Star Wars': [5], 'Harry Potter': [25], 'Batman et Marvel': [38, 51, 34, 22], 'Pokémon': [166] };
 
 const db = supabase();
 const items = await db.selectAll('items?select=*&sold_date=is.null&order=id');
@@ -87,6 +90,23 @@ for (const [number, paths] of targets) await attempt(async () => {
   shops++;
 });
 console.log(`${wished} souhaits et ${shops} prix en boutique mis à jour, ${missed} en erreur.`);
+// Décotes des thèmes surveillés ; un set déjà possédé ou souhaité vient d'être vérifié plus haut
+if (await db.selectAll('deals?select=set_number&order=set_number').catch((e) => { if (e.status === 404) return null; throw e; })) {
+  const seen_at = new Date().toISOString(), deals = new Map();
+  let checked = 0;
+  missed = 0;
+  for (const [theme, ids] of Object.entries(THEMES)) {
+    let found = [];
+    await attempt(async () => { found = await source.discounted(ids); });
+    for (const s of found) if (!targets.has(s.set_number) && !deals.has(s.set_number)) await attempt(async () => {
+      const row = { ...s, theme, ...await source.shop(s.set_number), shop_at: seen_at, seen_at };
+      checked++;
+      if (opportunity(row, null)) deals.set(s.set_number, row);
+    });
+  }
+  if (deals.size) await db.write('POST', 'deals?on_conflict=set_number', [...deals.values()], 'resolution=merge-duplicates');
+  console.log(`Thèmes surveillés : ${checked} sets remisés vérifiés, ${deals.size} décotes retenues, ${missed} en erreur.`);
+}
 // Échec visible (GitHub envoie un e-mail) si la source ne répond plus correctement
 if (quotaOnPrices || priced < toPrice * 0.8) {
   console.error('Relevé incomplet : moins de 80 % des sets cotés, ou limite de la source atteinte.');

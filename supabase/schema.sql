@@ -77,6 +77,25 @@ create table if not exists public.wishlist (
   unique (user_id, set_number)
 );
 
+-- Décotes du jour dans les thèmes surveillés (scripts/update-prices.js). Aucune donnée personnelle.
+-- seen_at est le même pour toutes les lignes d'un relevé : l'application n'affiche que le dernier.
+create table if not exists public.deals (
+  set_number text primary key,
+  theme text not null,
+  name text not null,
+  pieces integer,
+  release_year integer,
+  retirement text,
+  rrp numeric(10,2),
+  image_url text,
+  shop_price numeric(10,2),
+  shop_usual numeric(10,2),
+  shop_name text,
+  shop_url text,
+  shop_at timestamptz,
+  seen_at timestamptz not null
+);
+
 -- 2. Valeur actuelle : ligne la plus récente ; le même jour, la valeur manuelle l'emporte
 create or replace view public.item_values with (security_invoker = true) as
   select distinct on (ph.item_id) ph.item_id, ph.value, ph.date, ph.source
@@ -117,8 +136,15 @@ drop policy if exists "souhaits_proprietaire" on public.wishlist;
 create policy "souhaits_proprietaire" on public.wishlist for all to authenticated
   using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
 
+alter table public.deals enable row level security;
+drop policy if exists "decotes_lecture" on public.deals;
+create policy "decotes_lecture" on public.deals for select to authenticated using (true);
+
 -- 5. Droits des rôles de l'API : rien pour les visiteurs non connectés
 grant usage on schema public to authenticated, service_role;
+revoke all on public.deals from anon, authenticated;
+grant select on public.deals to authenticated;
+grant select, insert, update, delete on public.deals to service_role;
 revoke all on public.items, public.wishlist, public.price_history, public.item_values from anon;
 revoke execute on function public.collection_history(date, integer) from public, anon;
 grant select, insert, update, delete on public.items, public.wishlist, public.price_history to authenticated, service_role;

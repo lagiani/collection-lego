@@ -4,7 +4,7 @@ import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies
 import { parseCSV, readRow, sameKey, toCSV, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 7;
+const APP_VERSION = 8;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -52,8 +52,8 @@ async function selectAll(build) {
 const SNAPSHOT = 'lego-hors-ligne';
 const isNetErr = (e) => !navigator.onLine || /fetch|network|load failed/i.test(e?.message ?? '');
 const readSnapshot = () => { try { const s = JSON.parse(localStorage.getItem(SNAPSHOT)); return Array.isArray(s?.items) ? s : null; } catch { return null; } };
-let cache = null, wishCache = null, generation = 0, offline = false;
-const invalidate = () => { cache = null; wishCache = null; historyCache = null; generation++; };
+let cache = null, wishCache = null, dealCache = null, generation = 0, offline = false;
+const invalidate = () => { cache = null; wishCache = null; dealCache = null; historyCache = null; generation++; };
 
 function setOffline(savedAt) {
   offline = !!savedAt;
@@ -88,6 +88,10 @@ const loadHistory = () => historyCache ??= selectAll(() => sb.from('price_histor
 // Souhaits ; null tant que la table n'existe pas (schema.sql à relancer)
 const loadWishes = () => wishCache ??= selectAll(() => sb.from('wishlist').select('*').order('created_at', { ascending: false }).order('id'))
   .catch((e) => { wishCache = null; if (['PGRST205', '42P01'].includes(e.code)) return null; throw e; });
+// Décotes des thèmes surveillés : seulement celles du dernier relevé. Facultatif : une erreur ne bloque pas la page
+const loadDeals = () => dealCache ??= selectAll(() => sb.from('deals').select('*').order('set_number'))
+  .then((rows) => { const last = rows.reduce((m, r) => (r.seen_at > m ? r.seen_at : m), ''); return rows.filter((r) => r.seen_at === last); })
+  .catch((e) => { dealCache = null; return ['PGRST205', '42P01'].includes(e.code) ? null : []; });
 const wishName = (w) => w.name || `Set ${w.set_number}`;
 const wishHit = (w) => w.target_price != null && shopOf(w) != null && shopOf(w) <= Number(w.target_price);
 window.addEventListener('online', () => { if (offline) { invalidate(); route(); } });
@@ -225,7 +229,7 @@ function groupValues(items, keyOf) {
 }
 
 async function viewDashboard() {
-  const [all, wishes] = await Promise.all([loadItems(), loadWishes().catch(() => undefined)]);
+  const [all, wishes, deals] = await Promise.all([loadItems(), loadWishes().catch(() => undefined), loadDeals()]);
   const items = all.filter((i) => !isSold(i)), sold = all.filter(isSold);
   const sum = (list, f) => round2(list.reduce((s, i) => s + (f(i) ?? 0), 0));
   const units = items.reduce((s, i) => s + i.quantity, 0);
@@ -242,8 +246,8 @@ async function viewDashboard() {
       app.innerHTML = '<section class="card stack"><h2>Ta collection est vide</h2><p>Importe ton fichier CSV : les données vont directement dans ta base Supabase privée.</p><a class="btn" href="#/donnees">Importer mon CSV</a></section>';
       return;
     }
-    const hits = (wishes ?? []).filter(wishHit).length, opps = findOpportunities(items, wishes ?? []), nOpp = opps.wished.length + opps.owned.length;
-    const todo = items.filter((i) => missingOf(i).length).length, priced = [...items, ...(wishes ?? [])].some((x) => shopOf(x) != null);
+    const hits = (wishes ?? []).filter(wishHit).length, opps = Object.values(findOpportunities(items, wishes ?? [], deals ?? [])).flat(), nOpp = opps.length;
+    const todo = items.filter((i) => missingOf(i).length).length, priced = [...items, ...(wishes ?? []), ...(deals ?? [])].some((x) => shopOf(x) != null);
     app.innerHTML = `
       <input id="gq" type="search" placeholder="Rechercher un set : nom ou numéro" aria-label="Rechercher" autocomplete="off">
       <div id="gres" hidden></div><div id="home">
@@ -258,7 +262,7 @@ async function viewDashboard() {
       </div>
       <div class="tiles mini" style="margin-top:8px">
         <a class="tile" href="#/souhaits"><div class="label">Souhaits ›</div><div class="val">${wishes ? wishes.length : '—'}</div><div class="sub">${wishes === null ? 'base à mettre à jour' : !wishes ? 'indisponible' : !wishes.length ? 'liste vide' : hits ? `<strong class="up">${hits} à ta cible</strong>` : 'aucun à ta cible'}</div></a>
-        <a class="tile" href="#/opportunites"><div class="label">Opportunités ›</div><div class="val">${priced ? nOpp : '—'}</div><div class="sub">${!priced ? 'au prochain relevé' : nOpp ? `jusqu'à −${Math.round(Math.max(...[...opps.wished, ...opps.owned].map((r) => r.o.drop)) * 100)} %` : 'aucune décote'}</div></a>
+        <a class="tile" href="#/opportunites"><div class="label">Opportunités ›</div><div class="val">${priced ? nOpp : '—'}</div><div class="sub">${!priced ? 'au prochain relevé' : nOpp ? `jusqu'à −${Math.round(Math.max(...opps.map((r) => r.o.drop)) * 100)} %` : 'aucune décote'}</div></a>
         <a class="tile" href="#/acompleter"><div class="label">À compléter ›</div><div class="val">${todo}</div><div class="sub">${todo ? `set${todo > 1 ? 's' : ''}` : 'tout est renseigné'}</div></a>
         <button class="tile" type="button" id="vartile" aria-expanded="false" aria-controls="alerts"><div class="label">Variations ›</div><div class="val">…</div><div class="sub">&gt; ${ALERT.pct} % en ${ALERT.days} j</div></button>
         <button class="tile" type="button" id="trendtile"><div class="label">Marché 30 j ›</div><div class="val">…</div><div class="sub">&nbsp;</div></button>
@@ -436,27 +440,44 @@ async function viewWishes() {
   };
 }
 
-function findOpportunities(items, wishes) {
+function findOpportunities(items, wishes, deals) {
   const byDrop = (a, b) => b.o.drop - a.o.drop, owned = new Map();
   for (const i of items) { const r = owned.get(i.set_number); if (r) r.units += i.quantity; else owned.set(i.set_number, { x: i, units: i.quantity, o: opportunity(i, i.opened ? null : i.current?.value) }); }
   const wished = wishes.map((w) => ({ x: w, units: owned.get(w.set_number)?.units ?? 0, o: opportunity(w, w.value) })).filter((r) => r.o).sort(byDrop);
   const seen = new Set(wished.map((r) => r.x.set_number));
-  return { wished, owned: [...owned.values()].filter((r) => r.o && !seen.has(r.x.set_number)).sort(byDrop) };
+  // Dans les thèmes, un set possédé ou souhaité a déjà sa rubrique
+  const elsewhere = new Set([...wishes.map((w) => w.set_number), ...owned.keys()]);
+  return { wished, owned: [...owned.values()].filter((r) => r.o && !seen.has(r.x.set_number)).sort(byDrop),
+    themes: deals.filter((d) => !elsewhere.has(d.set_number)).map((d) => ({ x: d, units: 0, o: opportunity(d, null) })).filter((r) => r.o).sort(byDrop) };
 }
+let dealTheme = 'Tous';
 async function viewOpportunities() {
-  const [all, wishes] = await Promise.all([loadItems(), loadWishes()]);
-  const items = all.filter((i) => !isSold(i)), { wished, owned } = findOpportunities(items, wishes ?? []);
+  const [all, wishes, deals] = await Promise.all([loadItems(), loadWishes(), loadDeals()]);
+  const items = all.filter((i) => !isSold(i)), { wished, owned, themes } = findOpportunities(items, wishes ?? [], deals ?? []);
+  const names = ['Tous', ...new Set(themes.map((r) => r.x.theme))];
+  if (!names.includes(dealTheme)) dealTheme = 'Tous';
   const card = ({ x, units, o }) => `<li class="ttile"><div class="timg">${thumb(x)}<span class="badge opp${o.drop >= OPP.strong ? ' strong' : ''}">−${Math.round(o.drop * 100)} %</span></div>
     <div class="tname">${esc(wishName(x))}</div><div class="tsub">${esc([x.set_number, x.retirement, units && `tu en as ${units}`].filter(Boolean).join(' · '))}</div>
-    <div class="tprice"><strong>${eur(o.price)}</strong> <s>${eur(o.usual)}</s></div><div class="tsub">${esc(x.shop_name ?? '')}${x.rrp ? ` · conseillé ${eur(x.rrp)}` : ''}</div><div class="small wactions">${shopLink(x)}</div></li>`;
+    <div class="tprice"><strong>${eur(o.price)}</strong> <s>${eur(o.usual)}</s></div><div class="tsub">${esc(x.shop_name ?? '')}${x.rrp ? ` · conseillé ${eur(x.rrp)}` : ''}</div><div class="small wactions">${shopLink(x)}${x.seen_at ? `<button class="link" type="button" data-wish="${esc(x.set_number)}">♡ Souhait</button>` : ''}</div></li>`;
   const block = (title, rows, empty) => `<h2>${title} <span class="muted small">${rows.length}</span></h2>${rows.length ? `<ul class="tgrid">${rows.map(card).join('')}</ul>` : `<p class="muted">${empty}</p>`}`;
   return () => {
     if (!wishes) { app.innerHTML = `<h2>Opportunités d'achat</h2>${NEED_SCHEMA}`; return; }
     const none = [...items, ...wishes].some((x) => shopOf(x) != null) ? null : 'Prix en boutique pas encore relevés : ils arrivent au prochain relevé.';
     app.innerHTML = `<h2>Opportunités d'achat</h2>
-      <p class="muted small">Prix livré du jour, au moins ${OPP.min * 100} % sous sa médiane des 90 derniers jours (barrée), sans dépasser le prix conseillé ni la cote. Ce sont des signaux à vérifier : le stock n'est pas contrôlé, et seules les boutiques suivies par Brickfact comptent.</p>
+      <p class="muted small">Prix livré du jour, au moins ${OPP.min * 100} % sous sa médiane des 90 derniers jours (barrée), sans dépasser le prix conseillé ni la cote. Ce sont des signaux à vérifier : le stock n'est pas contrôlé, et seules les boutiques suivies par Brickfact comptent. Attention : la médiane ne tient pas compte d'Amazon, donc un prix Amazon peut être bas en permanence.</p>
       ${block('Mes souhaits', wished, none ?? (wishes.length ? 'Aucun souhait en décote aujourd\'hui.' : 'Ta liste de souhaits est vide : ajoute-y les sets à surveiller.'))}
-      ${block('Déjà dans ma collection', owned, none ?? 'Aucun de tes sets en décote aujourd\'hui.')}`;
+      ${block('Déjà dans ma collection', owned, none ?? 'Aucun de tes sets en décote aujourd\'hui.')}
+      <h2>Thèmes surveillés <span class="muted small">${themes.length}</span></h2>${!deals ? NEED_SCHEMA : themes.length ? `${seg('dealthemes', names, dealTheme)}<ul class="tgrid" id="deals"></ul>` : '<p class="muted">Aucune décote relevée. Le relevé du matin surveille Star Wars, Harry Potter, Batman et Marvel, et Pokémon.</p>'}`;
+    if (!$('deals')) return;
+    const draw = () => { $('deals').innerHTML = themes.filter((r) => dealTheme === 'Tous' || r.x.theme === dealTheme).map(card).join(''); };
+    draw();
+    onSeg('dealthemes', (v) => { dealTheme = v; draw(); });
+    $('deals').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-wish]'), d = b && themes.find((r) => r.x.set_number === b.dataset.wish)?.x;
+      if (!d) return;
+      const { theme, seen_at, ...row } = d;
+      busy(b, async () => { check(await sb.from('wishlist').insert(row)); invalidate(); toast('Ajouté à tes souhaits.'); b.replaceWith('♥ Ajouté'); });
+    });
   };
 }
 

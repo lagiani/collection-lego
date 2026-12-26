@@ -62,6 +62,8 @@ export const median = (values) => {
 // Plafond : ni au-dessus du prix conseillé, ni au-dessus de la cote (le plus haut des deux). Sans lui, un set retiré,
 // revendu trois fois son prix puis « soldé » à deux fois, passerait pour une affaire.
 export const OPP = { min: 0.15, strong: 0.30, minDays: 20, maxAgeDays: 3 };
+// Remise sur le prix conseillé, pour choisir les sets du catalogue dont le prix habituel mérite d'être vérifié
+export const discount = (s) => (s.rrp > 0 && s.total_price > 0 ? 1 - s.total_price / s.rrp : null);
 export const shopOf = (x, now = Date.now()) => (x.shop_price > 0 && x.shop_at && now - Date.parse(x.shop_at) < OPP.maxAgeDays * 864e5 ? Number(x.shop_price) : null);
 export function opportunity(x, value, now = Date.now()) {
   const price = shopOf(x, now), usual = Number(x.shop_usual);

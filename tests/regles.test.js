@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergePoints, valueAt, movesAt, costOf, proceedsOf, opportunity, median, isAlert } from '../prix.js';
+import { mergePoints, valueAt, movesAt, costOf, proceedsOf, opportunity, median, isAlert, discount } from '../prix.js';
 import { parseCSV, readRow, sameKey, toCSV } from '../csv.js';
 import { encrypt, decrypt } from '../scripts/backup.js';
 import { availability } from '../scripts/brickfact.js';
@@ -115,4 +115,10 @@ test('alerte de variation : 15 % et 1 € au moins', () => {
   assert.equal(isAlert({ pct: -16, unit: -2 }), true);
   assert.equal(isAlert({ pct: 30, unit: 0.9 }), false);
   assert.equal(isAlert({ pct: 14.9, unit: 50 }), false);
+});
+
+test('remise sur le prix conseillé', () => {
+  assert.equal(discount({ rrp: 100, total_price: 80 }).toFixed(2), '0.20');
+  assert.equal(discount({ rrp: null, total_price: 80 }), null);
+  assert.equal(discount({ rrp: 100, total_price: null }), null);
 });
