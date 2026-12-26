@@ -4,7 +4,7 @@ import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies
 import { parseCSV, readRow, sameKey, toCSV, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 2;
+const APP_VERSION = 3;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -180,7 +180,7 @@ const onSeg = (id, fn) => $(id).addEventListener('click', (e) => {
 const RANGES = { '30 j': [30, 1], '90 j': [90, 1], '1 an': [365, 7], '3 ans': [1095, 14] };
 const MOVES = { '7 jours': 7, '30 jours': 30 };
 const SPLITS = { 'Thème': (i) => i.theme || 'Sans thème', 'Disponibilité': (i) => i.retirement ?? 'Inconnue', 'Année de sortie': (i) => String(i.release_year ?? 'Inconnue') };
-const pick = { range: '90 j', moves: '30 jours', split: 'Thème' };
+const pick = { range: '90 j', moves: '30 jours', split: 'Thème', open: { moves: false, top: false } };
 
 function groupValues(items, keyOf) {
   const sums = new Map();
@@ -216,11 +216,11 @@ async function viewDashboard() {
         <div class="tile"><div class="label">Dont cadeaux</div><div class="val">${eur0(sum(gifts, valueOf))}</div></div>
         ${sold.length ? `<div class="tile"><div class="label">Ventes nettes</div><div class="val">${eur0(sum(sold, proceedsOf))}</div></div><div class="tile"><div class="label">Gain réalisé</div><div class="val ${tone(sum(realized, (i) => gainOf(i).eur))}">${signed(sum(realized, (i) => gainOf(i).eur), eur0)}</div></div>` : ''}
       </div>
+      <h2>Répartition de la valeur</h2>${seg('splits', Object.keys(SPLITS), pick.split)}<div class="card" id="donut"></div>
       <h2>Évolution de la valeur</h2>${seg('ranges', Object.keys(RANGES), pick.range)}
       <div class="card"><div class="chart" id="chart"><p class="muted small">Chargement…</p></div></div>
-      <h2>Ce qui bouge</h2>${seg('moves', Object.keys(MOVES), pick.moves)}<div id="movebody"><p class="muted small">Chargement…</p></div>
-      <h2>Répartition de la valeur</h2>${seg('splits', Object.keys(SPLITS), pick.split)}<div class="card" id="donut"></div>
-      <h2>Top 5</h2>${itemList(top)}
+      <details class="card fold section" id="sec-moves"${pick.open.moves ? ' open' : ''}><summary><strong>Ce qui bouge</strong><span class="muted small" id="movesum"></span></summary>${seg('moves', Object.keys(MOVES), pick.moves)}<div id="movebody"><p class="muted small">Chargement…</p></div></details>
+      <details class="card fold section" id="sec-top"${pick.open.top ? ' open' : ''}><summary><strong>Top 5</strong><span class="muted small">${eur0(sum(top, valueOf))}</span></summary>${itemList(top)}</details>
       <p class="lastrun small" id="lastrun">Cotes : estimation Brickfact en euros pour les sets scellés, valeur saisie à la main pour les sets ouverts. Ce n'est pas un prix de vente garanti.</p>`;
     const drawDonut = () => donutChart($('donut'), groupValues(items, SPLITS[pick.split]));
     drawDonut();
@@ -229,6 +229,8 @@ async function viewDashboard() {
     onSeg('ranges', (v) => { pick.range = v; drawChart(); });
     drawMoves(items);
     onSeg('moves', (v) => { pick.moves = v; drawMoves(items); });
+    // Rubriques repliées au départ ; l'état choisi est gardé tant que l'application reste ouverte
+    for (const k of ['moves', 'top']) $(`sec-${k}`).addEventListener('toggle', (e) => { pick.open[k] = e.target.open; });
     showLastRun();
   };
 }
@@ -250,16 +252,17 @@ async function drawChart() {
 
 async function drawMoves(items) {
   const range = pick.moves;
-  let html;
+  let html, summary = '';
   try {
     const moves = movesAt(items, await loadHistory(), localDate(), MOVES[range]).sort((a, b) => b.delta - a.delta);
     const note = (m) => `<span class="${tone(m.delta)}">${signed(m.delta)}</span><br><span class="sub">${pct(m.pct)}</span>`;
     const block = (title, list) => { const by = new Map(list.map((m) => [m.i.id, m])); return list.length ? `<details class="card fold" open><summary><strong>${title}</strong><span class="muted small">${list.length}</span></summary>${itemList(list.slice(0, 5).map((m) => m.i), (i) => note(by.get(i.id)))}</details>` : ''; };
     const up = moves.filter((m) => m.delta > 0), down = moves.filter((m) => m.delta < 0).reverse();
     const net = round2(moves.reduce((s, m) => s + m.delta, 0));
+    if (moves.length) summary = `<span class="${tone(net)}">${signed(net, eur0)}</span> en ${range}`;
     html = moves.length ? `<p class="small muted">Effet des cotes : <strong class="${tone(net)}">${signed(net)}</strong>, achats et ventes exclus. Les 5 plus fortes de chaque sens.</p>${block('Hausses', up)}${block('Baisses', down)}` : '<p class="muted small">Pas encore assez d\'historique sur cette période.</p>';
   } catch (e) { html = `<p class="muted small">Variations indisponibles : ${esc(e.message)}</p>`; }
-  if ($('movebody') && range === pick.moves) $('movebody').innerHTML = html;
+  if ($('movebody') && range === pick.moves) { $('movebody').innerHTML = html; $('movesum').innerHTML = summary; }
 }
 
 // Dernier relevé, d'après GitHub Actions ; le dépôt se déduit de l'adresse GitHub Pages
