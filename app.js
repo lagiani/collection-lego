@@ -4,7 +4,7 @@ import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies
 import { CSV_COLUMNS, parseCSV, decodeText, readRow, sameKey, toCSV, templateCSV, missingCSV, readPurchases, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 16;
+const APP_VERSION = 17;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -260,7 +260,7 @@ async function viewDashboard() {
       <div class="tiles" style="margin-top:14px">
         <div class="tile"><div class="label">Payé</div><div class="val">${eur0(cost)}</div></div>
         <div class="tile"><div class="label">Plus-value</div><div class="val ${tone(gain)}">${signed(gain, eur0)}</div></div>
-        <div class="tile"><div class="label">Dont cadeaux</div><div class="val">${eur0(sum(gifts, valueOf))}</div></div>
+        <a class="tile" href="#/catalogue" id="gifttile"><div class="label">Dont cadeaux ›</div><div class="val">${eur0(sum(gifts, valueOf))}</div></a>
         ${sold.length ? `<div class="tile"><div class="label">Ventes nettes</div><div class="val">${eur0(sum(sold, proceedsOf))}</div></div><div class="tile"><div class="label">Gain réalisé</div><div class="val ${tone(sum(realized, (i) => gainOf(i).eur))}">${signed(sum(realized, (i) => gainOf(i).eur), eur0)}</div></div>` : ''}
       </div>
       <div class="tiles mini" style="margin-top:8px">
@@ -287,6 +287,7 @@ async function viewDashboard() {
     onSeg('ranges', (v) => { pick.range = v; drawChart(); });
     drawMoves(items);
     onSeg('moves', (v) => { pick.moves = v; drawMoves(items); });
+    $('gifttile').addEventListener('click', () => Object.assign(filters, { q: '', theme: '', state: 'Cadeaux', sort: 'Valeur' }));
     $('vartile').addEventListener('click', () => { const open = $('alerts').hidden; $('alerts').hidden = !open; $('vartile').setAttribute('aria-expanded', open); });
     $('trendtile').addEventListener('click', () => {
       pick.moves = '30 jours';
@@ -601,7 +602,7 @@ async function viewCatalogue() {
       const words = fold(filters.q).split(/\s+/).filter(Boolean);
       const list = all.filter((i) => STATES[filters.state](i) && (!filters.theme || i.theme === filters.theme) && words.every((w) => fold(`${i.set_number} ${i.name} ${i.theme}`).includes(w))).sort(SORTS[filters.sort]);
       const gains = list.map((i) => gainOf(i)?.eur ?? 0), add = (f) => round2(gains.filter(f).reduce((s, n) => s + n, 0)), up = add((n) => n > 0), down = add((n) => n < 0);
-      $('count').innerHTML = `${plural(list.length, 'set')} · ${eur(list.reduce((s, i) => s + ((isSold(i) ? proceedsOf(i) : valueOf(i)) ?? 0), 0))}${up || down ? `<br>Plus-values <span class="up">${signed(up, eur0)}</span> · Moins-values <span class="down">−${eur0(-down)}</span>` : ''}`;
+      $('count').innerHTML = `${plural(list.length, 'set')} · ${eur(list.reduce((s, i) => s + ((isSold(i) ? proceedsOf(i) : valueOf(i)) ?? 0), 0))}${up || down ? `<br>${[up && `Plus-values <span class="up">${signed(up, eur0)}</span>`, down && `Moins-values <span class="down">${signed(down, eur0)}</span>`].filter(Boolean).join(' · ')}` : ''}`;
       $('results').innerHTML = list.length ? itemGrid(list) : '<p class="muted">Aucun set ne correspond.</p>';
     };
     for (const k of ['q', 'theme', 'state', 'sort']) $(k).addEventListener('input', () => { filters[k] = $(k).value; draw(); });
