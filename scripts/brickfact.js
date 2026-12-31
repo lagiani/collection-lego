@@ -48,6 +48,8 @@ export async function connect() {
       } catch (e) { error = e; }
       if (res?.status === 429) {
         const wait = Number(res.headers.get('retry-after')) || 60;
+        // Une seule fois par relevé : qui limite, et comment (réponse du serveur, sans donnée de la collection)
+        if (!waited) console.log(`Brickfact limite les requêtes (demande n° ${seq}) : ${[...res.headers].filter(([k]) => /^(retry-after|server|cf-mitigated|(x-)?ratelimit.*)$/i.test(k)).map(([k, v]) => `${k}=${v}`).join(', ')} ; ${(await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 200)}`);
         if (waited + wait > PATIENCE) throw new QuotaError(`limite de Brickfact atteinte, après ${waited} s d'attente`);
         waited += wait;
         await sleep(wait * 1000);
