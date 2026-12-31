@@ -4,7 +4,7 @@ import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies
 import { CSV_COLUMNS, parseCSV, decodeText, readRow, sameKey, toCSV, templateCSV, missingCSV, readPurchases, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 17;
+const APP_VERSION = 18;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -403,7 +403,7 @@ async function showLastRun() {
   const at = new Date(run.updated_at), day = localDate(at), ok = run.conclusion === 'success';
   const when = day === localDate() ? 'aujourd\'hui' : day === shiftDate(localDate(), -1) ? 'hier' : `le ${frDate(day)}`;
   el.classList.toggle('late', !ok || Date.now() - at > 36 * 3600e3);
-  el.innerHTML = `Dernier relevé des prix : ${when} à ${at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}, <strong>${ok ? 'réussi' : 'échoué'}</strong>`;
+  el.innerHTML = `Dernier relevé des prix : ${when} à ${at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}, <strong>${ok ? 'réussi' : 'échoué'}</strong>${ok ? '' : '<br>Les valeurs affichées sont celles du dernier relevé réussi. Un nouvel essai est automatique dans la journée.'}`;
 }
 
 // ---------------------------------------------------------------------------

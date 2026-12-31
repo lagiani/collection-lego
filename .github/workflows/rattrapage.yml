@@ -1,0 +1,30 @@
+name: Rattrapage du relevé
+
+# Relance le relevé des prix s'il n'a pas réussi le matin (le plus souvent : Brickfact limite les requêtes).
+on:
+  schedule:
+    - cron: '43 8 * * *'
+    - cron: '43 12 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  rattrapage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Relancer si besoin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          n=$(gh api "repos/$GH_REPO/actions/workflows/prix.yml/runs?created=%3E%3D$(date -u +%F)&per_page=50" \
+            --jq '[.workflow_runs[] | select(.status != "completed" or .conclusion == "success")] | length')
+          if [ "$n" -gt 0 ]; then
+            echo "Relevé du jour déjà réussi ou en cours."
+          else
+            gh workflow run prix.yml --ref "${{ github.ref_name }}"
+            echo "Relevé relancé."
+          fi

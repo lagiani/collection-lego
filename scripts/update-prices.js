@@ -26,7 +26,10 @@ const bySet = new Map();
 for (const i of items) (bySet.get(i.set_number) ?? bySet.set(i.set_number, []).get(i.set_number)).push(i);
 console.log(`${items.length} lignes, ${bySet.size} sets différents.`);
 
-const source = await connect();
+const source = await connect().catch((e) => {
+  console.error(`Relevé impossible : ${e.message}. Rien n'est perdu, le prochain relevé relit 30 jours.`);
+  process.exit(1);
+});
 // Les sets ouverts gardent leur valeur manuelle : pour eux, seule la fiche est complétée
 const toPrice = [...bySet.values()].filter((lines) => lines.some((i) => !i.opened)).length;
 let rows = [], priced = 0, written = 0, empty = 0, failed = 0, detailed = 0;

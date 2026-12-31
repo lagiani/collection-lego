@@ -6,6 +6,8 @@ import { discount, lastDay, median, OPP } from '../prix.js';
 
 const URL = process.env.BRICKFACT_MCP_URL || 'https://mcp.brickfact.com/mcp';
 const PAUSE = Number(process.env.BRICKFACT_PAUSE_MS ?? 500);
+// Attente totale acceptée par relevé quand Brickfact répond « trop de requêtes » (429)
+const PATIENCE = Number(process.env.BRICKFACT_PATIENCE_S ?? 900);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class QuotaError extends Error {}
@@ -29,12 +31,12 @@ export function availability(status) {
 }
 
 export async function connect() {
-  let session = null, seq = 0;
+  let session = null, seq = 0, waited = 0;
 
   async function send(method, params, notification = false) {
     const body = { jsonrpc: '2.0', method, params };
     if (!notification) body.id = ++seq;
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0; ;) {
       let res = null, error = null;
       try {
         res = await fetch(URL, {
@@ -46,13 +48,14 @@ export async function connect() {
       } catch (e) { error = e; }
       if (res?.status === 429) {
         const wait = Number(res.headers.get('retry-after')) || 60;
-        if (attempt >= 3 || wait > 300) throw new QuotaError(`limite de Brickfact atteinte (réessayer dans ${wait} s)`);
+        if (waited + wait > PATIENCE) throw new QuotaError(`limite de Brickfact atteinte, après ${waited} s d'attente`);
+        waited += wait;
         await sleep(wait * 1000);
         continue;
       }
       if (error || res.status >= 500) {
         if (attempt >= 2) throw error ?? new Error(`Brickfact : ${res.status}`);
-        await sleep(3000 * (attempt + 1));
+        await sleep(3000 * ++attempt);
         continue;
       }
       if (!res.ok) throw new Error(`Brickfact : ${res.status}`);
