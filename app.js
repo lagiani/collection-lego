@@ -4,7 +4,7 @@ import { round2, shiftDate, movesAt, costOf, proceedsOf, isSold, isGift, applies
 import { CSV_COLUMNS, parseCSV, decodeText, readRow, sameKey, toCSV, templateCSV, missingCSV, readPurchases, num } from './csv.js';
 
 // À changer avec CACHE dans sw.js à chaque mise à jour
-const APP_VERSION = 18;
+const APP_VERSION = 19;
 const app = document.getElementById('app');
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -299,7 +299,7 @@ async function viewDashboard() {
     // Une tuile touchée ouvre sa liste, une seconde fois la referme ; le choix est gardé tant que l'application reste ouverte
     $('movetiles').addEventListener('click', (e) => { const t = e.target.closest('[data-tile]'); if (t) { pick.tile = pick.tile === t.dataset.tile ? null : t.dataset.tile; showMoveList(); } });
     $('movebody').addEventListener('click', (e) => { const a = e.target.closest('[data-theme]'); if (a) Object.assign(filters, { q: '', theme: a.dataset.theme, state: 'En collection' }); });
-    showLastRun();
+    showLastRun(items);
   };
 }
 
@@ -389,21 +389,23 @@ async function drawMoves(items) {
   showMoveList();
 }
 
-// Dernier relevé, d'après GitHub Actions ; le dépôt se déduit de l'adresse GitHub Pages
-async function showLastRun() {
+// Dernier relevé, d'après les prix en boutique (relevés après les cotes, d'où que le relevé soit lancé) et GitHub Actions ; le dépôt se déduit de l'adresse GitHub Pages
+async function showLastRun(items) {
   const owner = location.hostname.match(/^([\w-]+)\.github\.io$/)?.[1], repo = location.pathname.split('/')[1];
   let run = null;
   if (owner && repo) try {
     const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/actions/workflows/prix.yml/runs?per_page=1&status=completed`);
     run = (await res.json()).workflow_runs?.[0];
   } catch { /* information facultative */ }
+  const seen = Math.max(0, ...items.map((i) => Date.parse(i.shop_at) || 0));
+  if (seen && !(run?.conclusion === 'success' && Date.parse(run.updated_at) > seen)) run = { updated_at: seen, conclusion: 'success', later: run && Date.parse(run.updated_at) > seen };
   const el = $('lastrun');
   if (!el) return;
   if (!run) { el.textContent = 'Dernier relevé des prix : information indisponible.'; return; }
-  const at = new Date(run.updated_at), day = localDate(at), ok = run.conclusion === 'success';
+  const at = new Date(run.updated_at), day = localDate(at), ok = run.conclusion === 'success', retry = run.later;
   const when = day === localDate() ? 'aujourd\'hui' : day === shiftDate(localDate(), -1) ? 'hier' : `le ${frDate(day)}`;
   el.classList.toggle('late', !ok || Date.now() - at > 36 * 3600e3);
-  el.innerHTML = `Dernier relevé des prix : ${when} à ${at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}, <strong>${ok ? 'réussi' : 'échoué'}</strong>${ok ? '' : '<br>Les valeurs affichées sont celles du dernier relevé réussi. Un nouvel essai est automatique dans la journée.'}`;
+  el.innerHTML = `Dernier relevé des prix : ${when} à ${at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}, <strong>${ok ? 'réussi' : 'échoué'}</strong>${ok ? '' : '<br>Les valeurs affichées sont celles du dernier relevé réussi. Un nouvel essai est automatique dans la journée.'}${retry ? '<br>Un essai plus récent a échoué : les valeurs affichées restent celles de ce relevé.' : ''}`;
 }
 
 // ---------------------------------------------------------------------------
