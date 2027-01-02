@@ -9,21 +9,26 @@ on:
 
 permissions:
   actions: write
+  contents: read
 
 jobs:
   rattrapage:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Relancer si besoin
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          n=$(gh api "repos/$GH_REPO/actions/workflows/prix.yml/runs?created=%3E%3D$(date -u +%F)&per_page=50" \
-            --jq '[.workflow_runs[] | select(.status != "completed" or .conclusion == "success")] | length')
-          if [ "$n" -gt 0 ]; then
-            echo "Relevé du jour déjà réussi ou en cours."
+          fait=$(node scripts/a-jour.js)
+          if [ "$fait" = "oui" ]; then
+            echo "Prix du jour déjà relevés."
           else
             gh workflow run prix.yml --ref "${{ github.ref_name }}"
             echo "Relevé relancé."
